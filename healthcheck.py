@@ -1,4 +1,4 @@
-"""Container health reflects both configured adapter connections."""
+"""Health requires configured connections and successful QQ panel publication."""
 
 import json
 import os

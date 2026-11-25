@@ -900,14 +900,37 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                         matcher.destroy()
             _application_command_storage.pop("shared_feature_probe", None)
 
-    def test_qq_command_panel_uses_original_descriptions(self):
+    def test_qq_command_panel_uses_catalog_descriptions(self):
         from src.plugins.gokz.core.command_panel import collect_commands
 
         commands = collect_commands()
         self.assertEqual(commands[0][0], "/daily")
         panel = {name: description for name, description, _ in commands}
-        self.assertEqual(panel["/profile"], "查看玩家资料与链接")
-        self.assertEqual(panel["/pb"], "查询地图个人最佳")
+        self.assertEqual(panel["/profile"], BY_NAME["profile"].zh)
+        self.assertEqual(panel["/pb"], BY_NAME["pb"].zh)
+        self.assertEqual(panel["/activity"], BY_NAME["activity"].zh)
+
+    async def test_qq_health_waits_for_successful_panel_sync(self):
+        from nonebot.adapters.qq import Bot as QQBot
+        from unittest.mock import MagicMock
+        from src.plugins.gokz.plugins import unified
+
+        bot = MagicMock(spec=QQBot)
+        bot.self_id = "panel-health-test"
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(unified, "HEALTH_PATH", Path(directory) / "health.json"),
+            patch.object(unified, "connected_platforms", {}),
+            patch.object(unified, "sync_command_panels", AsyncMock(side_effect=RuntimeError("panel failed"))) as sync,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "panel failed"):
+                await unified.connected(bot)
+            self.assertFalse(unified.HEALTH_PATH.exists())
+            self.assertEqual(unified.connected_platforms, {})
+            sync.side_effect = None
+            await unified.connected(bot)
+            self.assertEqual(unified.connected_platforms, {bot.self_id: "qq"})
+            self.assertEqual(unified.HEALTH_PATH.read_text(), '["qq"]')
 
     def test_renderer_limits_and_qq_commands(self):
         result = Result("x" * 400, "x" * 5000, fields=[("y" * 300, "z" * 2000)] * 40)

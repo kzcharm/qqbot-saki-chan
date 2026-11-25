@@ -8,7 +8,6 @@ nonebot.require("nonebot_plugin_alconna")
 nonebot.require("nonebot_plugin_localstore")
 
 from .config import Config
-from .core import command_panel  # noqa: F401 - registers the bot-connect hook
 from .core.send_retry import patch_qq_send_retry
 from .db import models  # noqa: F401 - register tables before initialization
 from .db.db import create_db_and_tables

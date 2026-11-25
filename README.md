@@ -35,7 +35,47 @@ The existing CI/CD workflow tests and publishes an immutable SHA image, takes a 
 
 Backups live under `/opt/qqbot-saki-chan/backups/<sha>/`. To roll back, stop the bot, restore the matching backup to the existing SQLite file, select the recorded previous image, and start the same Compose service. Never remove the database volume. SQLite migrations preserve QQ bindings, preferences, daily picks, and compliment history while adding independent Discord state.
 
-Run `python -m unittest discover -s tests -p 'test*.py' -v` for regression coverage. `python healthcheck.py` succeeds only when every configured platform is connected.
+Run `python -m unittest discover -s tests -p 'test*.py' -v` for regression coverage. `python healthcheck.py` succeeds only when every configured platform is connected and QQ's command panels have been published and verified.
+
+### Automatic QQ command-panel updates
+
+Every QQ connection, including after deployment and reconnects, publishes the primary command names and Chinese descriptions from `src/plugins/gokz/application/catalog.py`. The sync updates both the managed private/group panels and QQ's legacy default panels (`mp_` IDs), preserving legacy metadata and supplying each panel's current revision. Unrelated custom panels are left alone. Superseded managed panels are removed, and a missing managed panel is recreated.
+
+The bot then reads the panels back and checks their command names and descriptions. QQ is marked healthy only after verification succeeds, so the existing deployment `docker compose up --wait` fails if panel publication fails. Look for `Verified 20 commands across … QQ c2c/group panels` in the bot logs. The QQ client can cache its command picker; close and reopen it after an update.
+
+QQ permits at most 20 entries per panel. Aliases remain valid typed commands but do not consume panel slots. `/daily`, `/ccf`, and `/activity` are listed first. The panel retains the same 20 primary commands as the deployed managed menu. `/api`, `/comment`, `/pw`, and `/feedback` remain available by typing them; `/group_info` is group-specific, and administrative commands are omitted. These exclusions are explicit in `PANEL_EXCLUDED_COMMANDS`. A new public catalog entry is discovered automatically; if the panel exceeds 20 slots, publication fails with a capacity error instead of silently hiding the new command. Review the exclusions when adding a command to a full panel.
+
+The catalog is the source for QQ panel descriptions, shared help text, and Discord slash-command descriptions. QQ's legacy `/help` image is retained; the following table is the complete current command reference.
+
+| Command | Chinese description | QQ panel |
+| --- | --- | --- |
+| `/daily` | 获取今日开荒与挑战地图 | Yes |
+| `/ccf` | 生成常玩服务器时长分布图 | Yes |
+| `/activity` | 生成最近365天活跃日历 | Yes |
+| `/help` | 查看指令与使用说明 | Yes |
+| `/bind` | 绑定 Steam 账号 | Yes |
+| `/mode` | 查看或切换默认 KZ 模式 | Yes |
+| `/info` | 查看绑定账号与默认模式 | Yes |
+| `/profile` | 查看玩家资料与社交链接 | Yes |
+| `/kz` | 生成玩家资料卡片 | Yes |
+| `/pb` | 查看地图个人最佳与排名 | Yes |
+| `/pr` | 查看最近成绩与排名 | Yes |
+| `/wr` | 查看地图世界纪录 | Yes |
+| `/ban` | 查看玩家封禁记录 | Yes |
+| `/rank` | 查看玩家排名与评分 | Yes |
+| `/pk` | 对比两位玩家的排名与评分 | Yes |
+| `/mp` | 生成地图 PB 进步曲线 | Yes |
+| `/server` | 查看服务器列表与实时状态 | Yes |
+| `/find` | 按昵称搜索玩家 | Yes |
+| `/review` | 查看地图评价与评论 | Yes |
+| `/rate` | 为地图评分（1至5星） | Yes |
+| `/api` | 查看 GlobalAPI 服务状态 | Typed command |
+| `/comment` | 修改已评分地图的留言 | Typed command |
+| `/pw` | 查看完美平台数据 | Typed command |
+| `/feedback` | 查看反馈与交流群入口 | Typed command |
+| `/group_info` | 查看会话 ID 与默认服务器 | Group-specific |
+| `/set_server` | 设置群组默认服务器 | Administrator only |
+| `/group_rank` | 查看群内已绑定玩家排名 | Administrator only |
 
 > 该机器人支持添加到好友列表私聊命令使用, 机器人会自动同意
 > 也可以拉到其他群里使用

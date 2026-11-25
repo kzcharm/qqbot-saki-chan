@@ -28,6 +28,7 @@ from ..application.catalog import COMMANDS, CommandSpec
 from ..application.commands import definition, discord_request, request_from_result
 from ..application.context import RequestContext
 from ..application.models import CommandInput, Result, UserError
+from ..core.command_panel import sync_command_panels
 from ..presentation import discord, qq
 from ..presentation.qq_bridge import CUSTOM_VIEWS
 
@@ -269,6 +270,8 @@ connected_platforms = {}
 
 @get_driver().on_bot_connect
 async def connected(bot: Bot) -> None:
+    if isinstance(bot, QQBot):
+        await sync_command_panels(bot)
     platform = "discord" if isinstance(bot, DiscordBot) else "qq"
     connected_platforms[bot.self_id] = platform
     HEALTH_PATH.write_text(
