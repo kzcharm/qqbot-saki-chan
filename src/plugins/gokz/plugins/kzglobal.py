@@ -817,7 +817,6 @@ async def handle_kz(bot: Bot, event: Event, args: Message = CommandArg()):
     if cd.error:
         return await bot.send(event, cd.error)
 
-    await bot.send(event, "正在生成玩家卡片…")
     try:
         result = await query(kz, event, "kz", command_input(cd))
         url = result.file
