@@ -148,7 +148,10 @@ def normalize(outputs):
                     "type": seg.type,
                     "data": json.loads(
                         json.dumps(
-                            seg.data,
+                            {
+                                key: value for key, value in seg.data.items()
+                                if key != "file_name" or value is not None
+                            },
                             default=lambda x: x.model_dump(exclude_none=True)
                             if hasattr(x, "model_dump")
                             else str(x),
