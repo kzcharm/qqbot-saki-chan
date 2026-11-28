@@ -516,6 +516,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         from nonebot.adapters.qq import Adapter, Bot
         from nonebot.adapters.qq.config import BotInfo
         from nonebot.adapters.qq.event import C2CMessageCreateEvent
+        from nonebot.adapters.qq.models import Dispatch
         from nonebot.message import handle_event
         from sqlmodel import Session
         from src.plugins.gokz.db.models import User
@@ -598,6 +599,33 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             render.return_value = str(Path(TEMP.name) / "missing-player-card.png")
             await handle_event(bot, event)
             send.assert_awaited_once_with(event, "图片生成失败，请稍后重试。")
+
+        group_payload = Dispatch.model_validate(
+            {
+                "op": 0,
+                "t": "GROUP_MESSAGE_CREATE",
+                "s": 1,
+                "d": {
+                    "id": "q-group-card",
+                    "content": " /kz",
+                    "timestamp": "2026-10-30T10:00:00Z",
+                    "group_id": "test-group",
+                    "group_openid": "test-group",
+                    "author": {"id": "shared-qq", "member_openid": "shared-qq", "bot": False},
+                },
+            }
+        )
+        with (
+            patch.object(
+                service, "execute", AsyncMock(return_value=Result("Player", file=card_file))
+            ),
+            patch.object(Bot, "send_to_group", AsyncMock()) as send_group,
+        ):
+            await bot.handle_event(adapter.payload_to_event(group_payload))
+            send_group.assert_awaited_once()
+            self.assertEqual(send_group.call_args.kwargs["group_openid"], "test-group")
+            self.assertEqual(send_group.call_args.kwargs["msg_id"], "q-group-card")
+            self.assertEqual(send_group.call_args.kwargs["message"].type, "file_image")
 
     async def test_review_writes_use_same_rules_and_bound_actor_on_both_platforms(self):
         steam = "76561197960278073"

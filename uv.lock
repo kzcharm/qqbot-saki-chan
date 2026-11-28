@@ -890,7 +890,7 @@ wheels = [
 
 [[package]]
 name = "nonebot-adapter-qq"
-version = "1.6.6"
+version = "1.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -899,9 +899,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "yarl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/66/e2/9645b8d99151b44762c44e1103527b2b82e078e9069b9bcee243727cbb3f/nonebot_adapter_qq-1.6.6.tar.gz", hash = "sha256:536f98b3b3ce7a8e3f01e74a59aafa7f90136bc7a2e4f72a3ff1cf1187e57ade", size = 30955, upload-time = "2025-11-22T09:07:48.513Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/22/c2063502050372297c532f76d414582ae185545a842f4829056f7a73f9e7/nonebot_adapter_qq-1.7.1.tar.gz", hash = "sha256:cc7891fda36155ea9c7524273bbe8b4f6a4637340668c04503aad80f451ca9c5", size = 33126, upload-time = "2026-05-22T02:56:20.312Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/91/0d8d65ca10aaa02e2f74f0589d2ab7013e84f1779fb8929b5b9c9eb0b957/nonebot_adapter_qq-1.6.6-py3-none-any.whl", hash = "sha256:9ec76b8f68a16f4e667fd2f2f7c39d8c38f235851732acda7928649764c0bb7c", size = 36177, upload-time = "2025-11-22T09:07:47.4Z" },
+    { url = "https://files.pythonhosted.org/packages/44/ba/e9eb92190889c23126e902da7b5f393548429781fa4faef54aab98d4409e/nonebot_adapter_qq-1.7.1-py3-none-any.whl", hash = "sha256:9cd41d4ae56bc31b15681e3fdb63c599770dddf35fce381c232b9ec1b68f53f8", size = 37947, upload-time = "2026-05-22T02:56:19.336Z" },
 ]
 
 [[package]]
@@ -1533,7 +1533,7 @@ requires-dist = [
     { name = "multidict", specifier = "==6.7.0" },
     { name = "nepattern", specifier = "==0.7.7" },
     { name = "nonebot-adapter-discord", specifier = "==1.1.10" },
-    { name = "nonebot-adapter-qq", specifier = "==1.6.6" },
+    { name = "nonebot-adapter-qq", specifier = "==1.7.1" },
     { name = "nonebot-plugin-alconna", specifier = "==0.60.3" },
     { name = "nonebot-plugin-authrespond", specifier = "==1.8" },
     { name = "nonebot-plugin-localstore", specifier = "==0.7.4" },
