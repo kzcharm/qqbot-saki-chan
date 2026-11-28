@@ -520,6 +520,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         from sqlmodel import Session
         from src.plugins.gokz.db.models import User
 
+        if Adapter.get_name() not in nonebot.get_adapters():
+            nonebot.get_driver().register_adapter(Adapter)
         adapter = nonebot.get_adapter(Adapter)
         with Session(service.engine) as session:
             session.add(
@@ -554,8 +556,6 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(execute.call_args.args[1], "pb")
             send.assert_awaited_once()
             self.assertIn("个人最佳", str(send.call_args))
-        # An intentional matcher finish must not be caught as a card-generation
-        # exception and trigger a second error reply.
         event = C2CMessageCreateEvent.model_validate(
             {
                 "id": "q-card",
@@ -564,16 +564,40 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 "author": {"id": "shared-qq", "user_openid": "shared-qq"},
             }
         )
+        card_file = Path(TEMP.name) / "player-card.png"
+        card_file.write_bytes(b"player card image")
         with (
             patch.object(
                 service,
-                "execute",
-                AsyncMock(side_effect=UserError("Card failed", "玩家卡片生成失败")),
+                "read",
+                AsyncMock(return_value={"steamid64": "76561197960278073"}),
             ),
+            patch.object(service, "website_base_url", return_value="https://gokz.top"),
+            patch.object(
+                service,
+                "player_card_screenshot_async",
+                AsyncMock(return_value=str(card_file)),
+            ) as render,
             patch.object(Bot, "send", AsyncMock()) as send,
         ):
             await handle_event(bot, event)
-            self.assertEqual(send.await_count, 2)
+            send.assert_awaited_once()
+            self.assertEqual(send.call_args.args[1].type, "file_image")
+
+            send.reset_mock()
+            render.side_effect = RuntimeError("capture failed")
+            await handle_event(bot, event)
+            send.assert_awaited_once()
+            self.assertEqual(
+                send.call_args.kwargs["message"],
+                "玩家卡片生成失败，可直接查看资料：\nhttps://gokz.top/profile/76561197960278073",
+            )
+
+            send.reset_mock()
+            render.side_effect = None
+            render.return_value = str(Path(TEMP.name) / "missing-player-card.png")
+            await handle_event(bot, event)
+            send.assert_awaited_once_with(event, "图片生成失败，请稍后重试。")
 
     async def test_review_writes_use_same_rules_and_bound_actor_on_both_platforms(self):
         steam = "76561197960278073"
