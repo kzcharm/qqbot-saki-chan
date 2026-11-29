@@ -478,7 +478,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             delete.assert_not_awaited()
 
     async def test_qq_event_routes_through_nonebot(self):
-        from nonebot.adapters.qq import Adapter, Bot
+        from nonebot.adapters.qq import Bot
+        from src.qq_adapter import QQAdapter as Adapter
         from nonebot.adapters.qq.config import BotInfo
         from nonebot.adapters.qq.event import C2CMessageCreateEvent
         from nonebot.message import handle_event
@@ -513,11 +514,14 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_qq_record_event_uses_shared_executor_once(self):
-        from nonebot.adapters.qq import Adapter, Bot
+        from nonebot.adapters.qq import Bot
+        from src.qq_adapter import QQAdapter as Adapter
         from nonebot.adapters.qq.config import BotInfo
         from nonebot.adapters.qq.event import C2CMessageCreateEvent
         from nonebot.adapters.qq.models import Dispatch
+        from nonebot.adapters.qq.models.guild import User as QQUser
         from nonebot.message import handle_event
+        from nonebot_plugin_alconna.uniseg.functions import get_message_id
         from sqlmodel import Session
         from src.plugins.gokz.db.models import User
 
@@ -600,32 +604,37 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             await handle_event(bot, event)
             send.assert_awaited_once_with(event, "图片生成失败，请稍后重试。")
 
-        group_payload = Dispatch.model_validate(
-            {
-                "op": 0,
-                "t": "GROUP_MESSAGE_CREATE",
-                "s": 1,
-                "d": {
-                    "id": "q-group-card",
-                    "content": " /kz",
-                    "timestamp": "2026-10-30T10:00:00Z",
-                    "group_id": "test-group",
-                    "group_openid": "test-group",
-                    "author": {"id": "shared-qq", "member_openid": "shared-qq", "bot": False},
-                },
-            }
-        )
-        with (
-            patch.object(
-                service, "execute", AsyncMock(return_value=Result("Player", file=card_file))
-            ),
-            patch.object(Bot, "send_to_group", AsyncMock()) as send_group,
+        bot.self_info = QQUser(id="123", username="test-bot", bot=True)
+        for kind, author_fields, extra in (
+            ("GROUP_MESSAGE_CREATE", {}, {}),
+            ("GROUP_AT_MESSAGE_CREATE", {"member_role": "admin"}, {"msg_elements": [{"content": "quoted text"}]}),
         ):
-            await bot.handle_event(adapter.payload_to_event(group_payload))
-            send_group.assert_awaited_once()
-            self.assertEqual(send_group.call_args.kwargs["group_openid"], "test-group")
-            self.assertEqual(send_group.call_args.kwargs["msg_id"], "q-group-card")
-            self.assertEqual(send_group.call_args.kwargs["message"].type, "file_image")
+            with (
+                self.subTest(kind=kind),
+                patch.object(service, "execute", AsyncMock(return_value=Result("Player", file=card_file))),
+                patch.object(Bot, "send_to_group", AsyncMock()) as send_group,
+            ):
+                payload = Dispatch.model_validate({
+                    "op": 0, "t": kind, "s": 1,
+                    "d": {
+                        "id": f"card-{kind}",
+                        "content": " /kz",
+                        "timestamp": "2026-10-30T10:00:00Z",
+                        "group_id": "test-group",
+                        "group_openid": "test-group",
+                        "author": {"id": "shared-qq", "member_openid": "shared-qq", "bot": False, **author_fields},
+                        **extra,
+                    },
+                })
+                group_event = adapter.payload_to_event(payload)
+                self.assertEqual(group_event.author.member_role, author_fields.get("member_role", "member"))
+                await bot.handle_event(group_event)
+                send_group.assert_awaited_once()
+                reply = send_group.call_args.kwargs
+                self.assertEqual(reply["group_openid"], "test-group")
+                self.assertEqual(reply["msg_id"], f"card-{kind}")
+                self.assertEqual(reply["message"].type, "file_image")
+                self.assertEqual(get_message_id(group_event, bot), reply["msg_id"])
 
     async def test_review_writes_use_same_rules_and_bound_actor_on_both_platforms(self):
         steam = "76561197960278073"
@@ -850,7 +859,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
     ):
         from nonebot.adapters.qq import Adapter, Bot
         from nonebot.adapters.qq.config import BotInfo
-        from nonebot.adapters.qq.event import C2CMessageCreateEvent
+        from nonebot.adapters.qq.event import C2CMessageCreateEvent, GroupMessageCreateEvent
         from nonebot.matcher import matchers
         from nonebot.message import handle_event
         from src.plugins.gokz.application.catalog import CommandSpec
@@ -879,11 +888,23 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 ) as execute,
                 patch.object(Bot, "send", AsyncMock()) as send,
             ):
-                await handle_event(bot, event)
-                execute.assert_awaited_once()
-                self.assertEqual(execute.call_args.args[1], "shared_feature_probe")
-                send.assert_awaited_once()
-                self.assertIn("one feature", str(send.call_args))
+                group_event = GroupMessageCreateEvent.model_validate({
+                    "id": "q-group-probe",
+                    "content": "/shared_feature_probe",
+                    "timestamp": event.timestamp,
+                    "group_id": "test-group",
+                    "group_openid": "test-group",
+                    "author": {"id": "qq-user", "member_openid": "qq-user", "member_role": "member", "bot": False},
+                })
+                for incoming in (event, group_event):
+                    with self.subTest(qq_event=type(incoming).__name__):
+                        execute.reset_mock()
+                        send.reset_mock()
+                        await bot.handle_event(incoming)
+                        execute.assert_awaited_once()
+                        self.assertEqual(execute.call_args.args[1], "shared_feature_probe")
+                        send.assert_awaited_once()
+                        self.assertIn("one feature", str(send.call_args))
             self.assertIn("shared_feature_probe", _application_command_storage)
             from nonebot.adapters.discord import Adapter as DiscordAdapter
             from nonebot.adapters.discord import Bot as DiscordBot

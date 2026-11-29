@@ -11,7 +11,7 @@ nonebot.init(
 driver = nonebot.get_driver()
 for platform in enabled_platforms(driver.config):
     if platform == "qq":
-        from nonebot.adapters.qq import Adapter as QQAdapter
+        from src.qq_adapter import QQAdapter
 
         driver.register_adapter(QQAdapter)
     else:
