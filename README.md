@@ -2,6 +2,8 @@
 
 One NoneBot application runs the official QQ and Discord adapters. Both call `application.service.execute` for feature queries, calculations, validation, and writes. QQ's existing handlers are presentation and input-compatibility layers: they retain the original help image, Chinese Markdown, keyboards, aliases, and button actions. Discord presents the same feature results as English embeds/buttons. The existing repository, image, Compose project, and SQLite path are retained.
 
+In QQ, type the command or alias on its own, or separate it from its arguments with whitespace. For example, `/s` lists server groups and `/s axekz` shows the AXE group.
+
 ## Adding a feature once
 
 1. Add its command metadata to `application/catalog.py` and implement its behavior in `application/service.py`.
