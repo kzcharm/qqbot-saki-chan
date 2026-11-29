@@ -513,6 +513,47 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 "QQ /help must retain its original help image, not generic Markdown",
             )
 
+    async def test_qq_group_command_requires_a_complete_name(self):
+        from nonebot.adapters.qq import Bot
+        from nonebot.adapters.qq.config import BotInfo
+        from nonebot.adapters.qq.event import GroupMessageCreateEvent
+        from src.qq_adapter import QQAdapter
+
+        if QQAdapter.get_name() not in nonebot.get_adapters():
+            nonebot.get_driver().register_adapter(QQAdapter)
+        bot = Bot(nonebot.get_adapter(QQAdapter), "123", BotInfo(id="123", secret="fake"))
+        for text, arguments in (
+            ("/sign", None),
+            ("/serveraxekz", None),
+            ("/s", ()),
+            ("/s  axekz", ("axekz",)),
+            ("/server axekz", ("axekz",)),
+        ):
+            with (
+                self.subTest(text=text),
+                patch.object(service, "execute", AsyncMock(return_value=Result(
+                    "Servers", data={"servers": [], "identifier": None}
+                ))) as execute,
+                patch.object(Bot, "send", AsyncMock()) as send,
+            ):
+                event = GroupMessageCreateEvent.model_validate({
+                    "id": f"group-command-{text}",
+                    "content": text,
+                    "timestamp": "2026-10-30T10:00:00Z",
+                    "group_id": "test-group",
+                    "group_openid": "test-group",
+                    "author": {"id": "qq-user", "member_openid": "qq-user", "member_role": "member", "bot": False},
+                })
+                await bot.handle_event(event)
+                if arguments is None:
+                    execute.assert_not_awaited()
+                    send.assert_not_awaited()
+                else:
+                    execute.assert_awaited_once()
+                    self.assertEqual(execute.await_args.args[1], "server")
+                    self.assertEqual(execute.await_args.args[2].arguments, arguments)
+                    send.assert_awaited_once()
+
     async def test_qq_record_event_uses_shared_executor_once(self):
         from nonebot.adapters.qq import Bot
         from src.qq_adapter import QQAdapter as Adapter

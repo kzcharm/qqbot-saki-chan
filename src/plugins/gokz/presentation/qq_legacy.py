@@ -29,4 +29,4 @@ def on_command(command: str, *args: Any, **kwargs: Any) -> Any:
     kwargs["rule"] = Rule(is_qq) & original_rule
     # Preserve the original plugin/source location for command-panel discovery.
     kwargs["_depth"] = kwargs.get("_depth", 0) + 1
-    return register_command(command, *args, **kwargs)
+    return register_command(command, *args, force_whitespace=True, **kwargs)
