@@ -3,7 +3,6 @@ import importlib.util
 from types import SimpleNamespace
 import unittest
 from pathlib import Path
-from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,7 +26,6 @@ def load_pb_action_keyboard():
         "Event": object,
         "KeyboardBuilder": keyboard_module.KeyboardBuilder,
         "format_kzmode": lambda mode, _: mode,
-        "quote": quote,
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "kzglobal.py", "exec"), namespace)
     return namespace["pb_action_keyboard"]
@@ -45,14 +43,16 @@ class TestPbActionKeyboard(unittest.TestCase):
             steamid2=None,
         )
 
-        keyboard = pb_action_keyboard(event, command, "kz_surf_larry")
+        keyboard = pb_action_keyboard(event, command, "kz_surf_larry", include_other_modes=False)
         rows = keyboard.data["keyboard"].content.rows
         first_button = rows[0].buttons[0]
 
         self.assertEqual(first_button.id, "pb_self")
         self.assertEqual(first_button.render_data.label, "查询我的记录")
         self.assertEqual(first_button.action.data, "/pb kz_surf_larry -m KZT")
-        self.assertEqual([len(row.buttons) for row in rows], [2, 2, 2, 2])
+        self.assertEqual([[button.id for button in row.buttons] for row in rows], [
+            ["pb_self", "pb_progress", "pb_rate"],
+        ])
 
     def test_private_query_does_not_include_self_record_action(self):
         event = SimpleNamespace()
@@ -62,11 +62,11 @@ class TestPbActionKeyboard(unittest.TestCase):
             steamid2="sender-steamid",
         )
 
-        keyboard = pb_action_keyboard(event, command, "kz_surf_larry")
+        keyboard = pb_action_keyboard(event, command, "kz_surf_larry", include_other_modes=False)
         button_ids = [
             button.id
             for row in keyboard.data["keyboard"].content.rows
             for button in row.buttons
         ]
 
-        self.assertNotIn("pb_self", button_ids)
+        self.assertEqual(button_ids, ["pb_progress", "pb_rate"])

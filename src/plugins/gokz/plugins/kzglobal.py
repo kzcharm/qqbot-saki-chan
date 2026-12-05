@@ -3,7 +3,6 @@ import math
 from datetime import datetime
 from pathlib import Path
 from textwrap import dedent
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from nonebot import get_driver, logger
@@ -108,32 +107,6 @@ def pb_action_keyboard(
                 enter=True,
             )
         )
-    actions.append(
-        KeyboardBuilder.button(
-            id="pb_wr",
-            label="查询WR",
-            visited_label="查询中",
-            style=1,
-            action_type=2,
-            permission_type=2,
-            action_data=f"/wr {map_name}{mode}",
-            reply=True,
-            enter=True,
-        )
-    )
-    actions.append(
-        KeyboardBuilder.button(
-            id="pb_leaderboard",
-            label="排行榜",
-            visited_label="打开中",
-            style=1,
-            action_type=0,
-            permission_type=2,
-            action_data=f"https://gokz.top/maps/{quote(map_name, safe='')}/maptop",
-            reply=False,
-            enter=False,
-        )
-    )
     actions.append(
         KeyboardBuilder.button(
             id="pb_progress",

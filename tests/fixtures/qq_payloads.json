@@ -30,44 +30,6 @@
                 {
                   "buttons": [
                     {
-                      "id": "pb_wr",
-                      "render_data": {
-                        "label": "查询WR",
-                        "visited_label": "查询中",
-                        "style": 1
-                      },
-                      "action": {
-                        "type": 2,
-                        "permission": {
-                          "type": 2
-                        },
-                        "data": "/wr bkz_cakewalk -m KZT",
-                        "reply": true,
-                        "enter": true
-                      }
-                    },
-                    {
-                      "id": "pb_leaderboard",
-                      "render_data": {
-                        "label": "排行榜",
-                        "visited_label": "打开中",
-                        "style": 1
-                      },
-                      "action": {
-                        "type": 0,
-                        "permission": {
-                          "type": 2
-                        },
-                        "data": "https://gokz.top/maps/bkz_cakewalk/maptop",
-                        "reply": false,
-                        "enter": false
-                      }
-                    }
-                  ]
-                },
-                {
-                  "buttons": [
-                    {
                       "id": "pb_progress",
                       "render_data": {
                         "label": "地图提升",
@@ -129,44 +91,6 @@
                 {
                   "buttons": [
                     {
-                      "id": "pb_wr",
-                      "render_data": {
-                        "label": "查询WR",
-                        "visited_label": "查询中",
-                        "style": 1
-                      },
-                      "action": {
-                        "type": 2,
-                        "permission": {
-                          "type": 2
-                        },
-                        "data": "/wr bkz_cakewalk -m KZT",
-                        "reply": true,
-                        "enter": true
-                      }
-                    },
-                    {
-                      "id": "pb_leaderboard",
-                      "render_data": {
-                        "label": "排行榜",
-                        "visited_label": "打开中",
-                        "style": 1
-                      },
-                      "action": {
-                        "type": 0,
-                        "permission": {
-                          "type": 2
-                        },
-                        "data": "https://gokz.top/maps/bkz_cakewalk/maptop",
-                        "reply": false,
-                        "enter": false
-                      }
-                    }
-                  ]
-                },
-                {
-                  "buttons": [
-                    {
                       "id": "pb_progress",
                       "render_data": {
                         "label": "地图提升",
@@ -225,44 +149,6 @@
           "keyboard": {
             "content": {
               "rows": [
-                {
-                  "buttons": [
-                    {
-                      "id": "pb_wr",
-                      "render_data": {
-                        "label": "查询WR",
-                        "visited_label": "查询中",
-                        "style": 1
-                      },
-                      "action": {
-                        "type": 2,
-                        "permission": {
-                          "type": 2
-                        },
-                        "data": "/wr bkz_cakewalk -m KZT",
-                        "reply": true,
-                        "enter": true
-                      }
-                    },
-                    {
-                      "id": "pb_leaderboard",
-                      "render_data": {
-                        "label": "排行榜",
-                        "visited_label": "打开中",
-                        "style": 1
-                      },
-                      "action": {
-                        "type": 0,
-                        "permission": {
-                          "type": 2
-                        },
-                        "data": "https://gokz.top/maps/bkz_cakewalk/maptop",
-                        "reply": false,
-                        "enter": false
-                      }
-                    }
-                  ]
-                },
                 {
                   "buttons": [
                     {
