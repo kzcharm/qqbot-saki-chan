@@ -23,6 +23,8 @@ def map_selection_message(
     """Build the direct-submit QQ picker used for an ambiguous map query."""
     content = "# 请选择地图\n\n" \
         "> 找到多个可能的地图，请点击下方按钮继续查询。"
+    if len(candidates) == 1:
+        content = "# 你想找的是这张地图吗？"
     buttons = [
         KeyboardBuilder.button(
             id=f"map_choice_{index}",

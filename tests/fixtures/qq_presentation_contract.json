@@ -34,7 +34,7 @@
     },
     "src/plugins/gokz/core/map_selection.py": {
       "map_command": "a38c05b0b8e63c04911ea082b32908e079e3e423f95e454766cd3c27a5c04e5d",
-      "map_selection_message": "f29c1b0ffd07ab58d50b2466e1cc46ef613dff47d05770f7661118dfb979f69c"
+      "map_selection_message": "03d7ada81805dfa7ebec74a5d178dcf811db4690f52266d3c2e1c7dac17d6db7"
     },
     "src/plugins/gokz/plugins/feedback.py": {
       "feedback_message": "562f9dc201327cc392c427051c1bbcb980117c5a0c0ae711d3aed0ed15fe8c03"

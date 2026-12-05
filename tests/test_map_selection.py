@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sys
 import types
 import unittest
@@ -22,7 +23,7 @@ class TestMapSelection(unittest.TestCase):
         for name in ("src", "src.plugins", "src.plugins.gokz", "src.plugins.gokz.core"):
             sys.modules.setdefault(name, types.ModuleType(name))
         load_module("src.plugins.gokz.core.keyboard", ROOT / "src/plugins/gokz/core/keyboard.py")
-        sys.modules["src.plugins.gokz.core.kreedz"] = types.SimpleNamespace(search_map=lambda _: [])
+        load_module("src.plugins.gokz.core.config", ROOT / "src/plugins/gokz/core/config.py")
         cls.lookup = load_module("src.plugins.gokz.core.map_lookup", ROOT / "src/plugins/gokz/core/map_lookup.py")
         cls.map_selection = load_module(
             "src.plugins.gokz.core.map_selection",
@@ -30,7 +31,7 @@ class TestMapSelection(unittest.TestCase):
         )
 
     def test_exact_match_bypasses_picker_case_insensitively(self):
-        self.lookup.search_map = lambda _: ["kz_Example", "kz_example2"]
+        self.lookup.MAP_TIERS = ["kz_Example", "kz_example2"]
 
         resolved, candidates = self.map_selection.resolve_map_name("KZ_EXAMPLE")
 
@@ -38,19 +39,19 @@ class TestMapSelection(unittest.TestCase):
         self.assertEqual(candidates, [])
 
     def test_single_and_missing_matches_do_not_create_picker(self):
-        self.lookup.search_map = lambda _: ["kz_only"]
+        self.lookup.MAP_TIERS = ["kz_only"]
         self.assertEqual(self.map_selection.resolve_map_name("only"), ("kz_only", []))
 
-        self.lookup.search_map = lambda _: []
+        self.lookup.MAP_TIERS = []
         self.assertEqual(self.map_selection.resolve_map_name("missing"), (None, []))
 
     def test_unique_prefix_stripped_exact_match_bypasses_picker(self):
-        self.lookup.search_map = lambda _: ["vnl_sewer", "kz_skytower"]
+        self.lookup.MAP_TIERS = ["vnl_sewer", "kz_skytower"]
 
         self.assertEqual(self.map_selection.resolve_map_name("sewer"), ("vnl_sewer", []))
 
     def test_fuzzy_match_uses_basename_and_locks_on_clear_leader(self):
-        self.lookup.search_map = lambda _: [
+        self.lookup.MAP_TIERS = [
             "kz_lionheart",
             "kz_lionharder",
             "kz_dishonest",
@@ -60,7 +61,7 @@ class TestMapSelection(unittest.TestCase):
         self.assertEqual(self.map_selection.resolve_map_name("lionhert"), ("kz_lionheart", []))
 
     def test_multiple_prefix_stripped_exact_matches_are_the_only_choices(self):
-        self.lookup.search_map = lambda _: [
+        self.lookup.MAP_TIERS = [
             "vnl_sewer",
             "kz_sewer",
             "kz_skytower",
@@ -73,7 +74,7 @@ class TestMapSelection(unittest.TestCase):
 
     def test_ambiguous_match_is_limited_to_five_candidates(self):
         matches = [f"kz_map_{index}" for index in range(6)]
-        self.lookup.search_map = lambda _: matches
+        self.lookup.MAP_TIERS = matches
 
         resolved, candidates = self.map_selection.resolve_map_name("map")
 
@@ -100,6 +101,20 @@ class TestMapSelection(unittest.TestCase):
         self.assertTrue(all(button.action.enter and button.action.reply for button in buttons))
         self.assertTrue(all(button.action.permission.type == 0 for button in buttons))
         self.assertTrue(all(button.action.permission.specify_user_ids == ["12345"] for button in buttons))
+
+    def test_typo_against_bundled_catalog(self):
+        maps = json.loads((ROOT / "data/gokz_maps.json").read_text())
+        self.lookup.MAP_TIERS = {item["name"]: item["difficulty"] for item in maps}
+        for query in ("ominoud", " KZ_OMINOUD "):
+            self.assertEqual(self.lookup.resolve_map_name(query), ("kz_ominous2", []))
+        self.assertEqual(self.lookup.resolve_map_name("zzzzqqqq"), (None, []))
+
+    def test_close_spellings_keep_only_plausible_choices(self):
+        self.lookup.MAP_TIERS = ["kz_ominous2", "kz_ominous3", "kz_nomibo", "kz_igneous"]
+        self.assertEqual(
+            self.lookup.resolve_map_name("ominoud"),
+            (None, ["kz_ominous2", "kz_ominous3"]),
+        )
 
     def test_map_command_preserves_query_arguments(self):
         command = self.map_selection.map_command(

@@ -1,8 +1,3 @@
-import difflib
-
-from src.plugins.gokz.core.config import MAP_TIERS
-
-
 def format_kzmode(mode, form="full") -> int | str:
     """Return the concrete mode plus the GOKZ.TOP query scope."""
     if isinstance(mode, str):
@@ -79,35 +74,3 @@ def format_runtime(time: float, cn=False) -> str:
             formatted_time = f"{int(hours)}:{formatted_time}"
 
     return formatted_time
-
-
-def search_map(map_name, threshold=0.2) -> list:
-    normalized_name = map_name.casefold()
-
-    # An exact match always wins, including when the caller used a different
-    # case.  This lets command handlers skip the disambiguation picker.
-    exact_matches = [
-        map_ for map_ in MAP_TIERS.keys() if map_.casefold() == normalized_name
-    ]
-    if exact_matches:
-        return exact_matches
-
-    # Then check for substring matches.
-    exact_or_substring_matches = [
-        map_ for map_ in MAP_TIERS.keys() if normalized_name in map_.casefold()
-    ]
-
-    # If substring matches are found, return them sorted by proximity.
-    if exact_or_substring_matches:
-        exact_or_substring_matches.sort()
-        return exact_or_substring_matches
-
-    # If no exact or substring matches are found, use difflib to find similar matches
-    similar_matches = difflib.get_close_matches(
-        map_name, MAP_TIERS.keys(), n=5, cutoff=threshold
-    )
-    return similar_matches
-
-
-if __name__ == '__main__':
-    print(search_map("yes"))
