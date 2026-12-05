@@ -306,7 +306,7 @@ def gokz_record_rank_line(record: dict) -> str:
     rank, total = record.get("rank"), record.get("total_count")
     if rank is None:
         return "排名 —"
-    return f"排名 {rank}/{total}" if total is not None else f"排名 {rank}"
+    return f"排名 {rank} / {total}" if total is not None else f"排名 {rank}"
 
 
 def gokz_record_tier(record: dict):

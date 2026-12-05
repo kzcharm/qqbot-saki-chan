@@ -276,8 +276,8 @@ async def main():
     }, "KZT", world=False)
     assert shared.count("1分01秒250") == 1
     assert "\n\n## NUB / PRO 记录\n\n- " in shared
-    assert "- NUB · 924 分 · 排名 37/23034" in shared
-    assert "- PRO · 908 分 · 排名 33/3214" in shared
+    assert "- NUB · 924 分 · 排名 37 / 23034" in shared
+    assert "- PRO · 908 分 · 排名 33 / 3214" in shared
     for pro_uuid in ("another-run", None):
         separate = best_record_card(MAP["name"], {
             "NUB": RECORD, "PRO": {**RECORD, "uuid": pro_uuid},

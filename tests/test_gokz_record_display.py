@@ -63,7 +63,7 @@ class TestGOKZRecordDisplay(unittest.TestCase):
 
     def test_rank_shows_position_and_total_without_bucket_label(self):
         render = HELPERS["gokz_record_rank_line"]
-        self.assertEqual(render({"rank": 42, "total_count": 1280}), "排名 42/1280")
+        self.assertEqual(render({"rank": 42, "total_count": 1280}), "排名 42 / 1280")
         self.assertEqual(render({"rank": 42}), "排名 42")
         self.assertEqual(render({}), "排名 —")
 
