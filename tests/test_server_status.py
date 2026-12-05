@@ -84,7 +84,7 @@ class TestServerStatusMarkdown(unittest.TestCase):
         self.assertIn("# AXE GOKZ 服务器状态", content)
         self.assertIn("## EU", content)
         self.assertIn(
-            "[**AXE GOKZ #B01**](https://gokz.top/servers/group/axekz) · *kz_test* · T7",
+            "[**AXE GOKZ #B01**](https://gokz.top/servers/group/axekz) · *kz_test*  · T7  ",
             content,
         )
         self.assertIn("`[KZT] Runner`", content)

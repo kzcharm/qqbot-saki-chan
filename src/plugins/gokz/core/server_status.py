@@ -157,7 +157,7 @@ def server_group_status_markdown(
             live = server["live_status"]
             hostname = _markdown_text(_server_name(server))
             map_name = _markdown_text(live.get("map") or "未知地图")
-            tier = f" · T{server['map_tier']}" if server.get("map_tier") is not None else ""
+            tier = f"  · T{server['map_tier']}  " if server.get("map_tier") is not None else ""
             server_name = f"[**{hostname}**]({_server_group_page_url(server)})" if _server_group_page_url(server) else f"**{hostname}**"
             lines.append(f"- {server_name} · *{map_name}*{tier}")
             players = live.get("players")

@@ -33,11 +33,14 @@ PLAYER = {
     "alias": "Player Name",
     "steamid64": STEAM,
     "primary_scope": "KZT",
+    "avatar_hash": "a" * 40,
 }
 RECORD = {
+    "uuid": "run-1",
+    "steam_id": STEAM,
     "id": "run-1",
     "time": 61.25,
-    "teleports": 2,
+    "teleports": 0,
     "points": 123,
     "rating": 9.5,
     "map_tier": 1,
@@ -165,6 +168,7 @@ def normalize(outputs):
     return messages
 
 
+@patch("src.plugins.gokz.plugins.kzglobal.verified_card", new=AsyncMock(side_effect=lambda content: content))
 async def capture(module_name, command, text):
     module = importlib.import_module(f"src.plugins.gokz.plugins.{module_name}")
     matcher_name = {"ban": "ban_", "mp": "progress", "rank_update": "rank"}.get(
@@ -222,6 +226,8 @@ async def capture(module_name, command, text):
         patch.object(service, "fetch_world_record", AsyncMock(return_value=RECORD)),
         patch.object(service, "fetch_personal_recent", AsyncMock(return_value={
             **RECORD, "rank": 42, "total_count": 1280,
+            "rankings": {"NUB": {"points": 123, "rank": 42, "total_count": 1280},
+                         "PRO": {"points": 110, "rank": 18, "total_count": 460}},
         })),
         patch.object(service, "fetch_personal_bans", AsyncMock(return_value=BANS)),
         patch.object(
@@ -262,6 +268,34 @@ async def main():
         for module, command, text in CASES
     }
     expected = json.loads((ROOT / "tests/fixtures/qq_payloads.json").read_text())
+    from src.plugins.gokz.plugins.kzglobal import best_record_card
+
+    shared = best_record_card(MAP["name"], {
+        "NUB": {**RECORD, "points": 924, "rank": 37, "total_count": 23034},
+        "PRO": {**RECORD, "points": 908, "rank": 33, "total_count": 3214},
+    }, "KZT", world=False)
+    assert shared.count("1分01秒250") == 1
+    assert "\n\n## NUB / PRO 记录\n\n- " in shared
+    assert "- NUB · 924 分 · 排名 37/23034" in shared
+    assert "- PRO · 908 分 · 排名 33/3214" in shared
+    for pro_uuid in ("another-run", None):
+        separate = best_record_card(MAP["name"], {
+            "NUB": RECORD, "PRO": {**RECORD, "uuid": pro_uuid},
+        }, "KZT", world=True)
+        assert separate.count("1分01秒250") == 2
+        assert separate.count("Player Name") == 2
+        assert separate.index("\n\n## NUB 世界记录\n\n- ") < separate.index("\n\n## PRO 世界记录\n\n- ")
+        separate_pb = best_record_card(MAP["name"], {
+            "NUB": RECORD, "PRO": {**RECORD, "uuid": pro_uuid},
+        }, "KZT", world=False)
+        assert separate_pb.index("\n\n## NUB 记录\n\n- ") < separate_pb.index("\n\n## PRO 记录\n\n- ")
+    missing = best_record_card(MAP["name"], {"NUB": RECORD, "PRO": None}, "KZT", world=False)
+    assert "## NUB 记录" in missing and "## PRO" not in missing
+    for world in (False, True):
+        empty = best_record_card(MAP["name"], {"NUB": None, "PRO": None}, "OVR", world=world)
+        assert "## NUB" in empty and "## PRO" not in empty
+        assert ("暂无世界记录" if world else "暂无通关记录") in empty
+        assert empty.count("/maptop)") == 1
     for name in values:
         assert values[name] == expected[name], (
             f"{name}: QQ payload differs from the original\n{values[name]}\n{expected[name]}"

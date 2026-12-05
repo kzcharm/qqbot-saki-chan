@@ -13,7 +13,6 @@ def load_display_helpers():
         if isinstance(node, ast.FunctionDef)
         and node.name in {
             "gokz_record_mode_label",
-            "gokz_record_rating_line",
             "gokz_record_rank_line",
             "gokz_record_tier",
         }
@@ -48,17 +47,13 @@ class TestGOKZRecordDisplay(unittest.TestCase):
         )
 
     def test_pr_mode_falls_back_to_the_query_scope_when_missing(self):
+        for mode in ("NKZ", "kz_noperfkz"):
+            self.assertEqual(HELPERS["gokz_record_mode_label"]({"mode": mode}, "OVR"), "NKZ")
+        self.assertEqual(HELPERS["gokz_record_mode_label"]({}, "OVR"), "未知模式")
         self.assertEqual(
             HELPERS["gokz_record_mode_label"]({}, "KZT"),
             "KZT",
         )
-
-    def test_pb_rating_is_rendered_only_when_the_response_includes_it(self):
-        render = HELPERS["gokz_record_rating_line"]
-
-        self.assertEqual(render({"rating": 7.5}), "║ Rating:　7.5")
-        self.assertEqual(render({}), "")
-        self.assertEqual(render({"rating": None}), "")
 
     def test_v1_record_tier_is_preserved_for_compliment_eligibility(self):
         tier = HELPERS["gokz_record_tier"]
@@ -68,9 +63,9 @@ class TestGOKZRecordDisplay(unittest.TestCase):
 
     def test_rank_shows_position_and_total_without_bucket_label(self):
         render = HELPERS["gokz_record_rank_line"]
-        self.assertEqual(render({"rank": 42, "total_count": 1280}), "排名:　　42/1,280")
-        for record in ({}, {"rank": None, "total_count": None}, {"rank": 42}):
-            self.assertEqual(render(record), "排名:　　—")
+        self.assertEqual(render({"rank": 42, "total_count": 1280}), "排名 42/1280")
+        self.assertEqual(render({"rank": 42}), "排名 42")
+        self.assertEqual(render({}), "排名 —")
 
 
 if __name__ == "__main__":

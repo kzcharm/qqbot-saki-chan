@@ -87,9 +87,25 @@ async def fetch_personal_recent(steamid64: str, scope: str) -> dict[str, Any] | 
         _pb_records(**common, type="NUB"),
         _pb_records(**common, type="PRO"),
     )
-    records = nub_records + pro_records
-    recent = max(records, key=lambda record: str(record.get("created_on") or "")) if records else None
-    return await _with_rank(recent, scope, "NUB")
+    buckets = {kind: rows[0] for kind, rows in (("NUB", nub_records), ("PRO", pro_records)) if rows}
+    if not buckets:
+        return None
+    recent = max(buckets.values(), key=lambda row: row["created_on"])
+    matches = {}
+    for kind, candidate in buckets.items():
+        # Two maps can have PBs in the same second. Resolve a tied bucket on this map.
+        if (candidate["uuid"] != recent["uuid"] and candidate["created_on"] == recent["created_on"]
+                and candidate["map_name"] != recent["map_name"] and recent.get("teleports") == 0):
+            rows = await _pb_records(identifier=steamid64, scope=_scope(scope), stage=0,
+                                     map_name=recent["map_name"], type=kind, limit=1)
+            candidate = rows[0] if rows else {}
+        if candidate.get("uuid") == recent["uuid"]:
+            matches[kind] = candidate
+    ranked = await asyncio.gather(*(_with_rank(row, scope, kind) for kind, row in matches.items()))
+    return {**ranked[0], "rankings": {
+        kind: {key: row.get(key) for key in ("points", "rank", "total_count")}
+        for kind, row in zip(matches, ranked)
+    }}
 
 
 async def fetch_world_record(

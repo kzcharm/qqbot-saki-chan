@@ -146,6 +146,25 @@ def add_fields(
             result.fields.append((text(ctx, en, zh), str(data[key])))
 
 
+async def add_record_profiles(records: list[dict | None]) -> None:
+    holders = {
+        str(record["steam_id"]) for record in records if record and record.get("steam_id")
+    }
+    profiles = await asyncio.gather(*(
+        asyncio.wait_for(read(f"/players/{holder}", refresh_steam_profile="false"), timeout=3)
+        for holder in holders
+    ), return_exceptions=True)
+    by_holder = {
+        holder: profile
+        for holder, profile in zip(holders, profiles) if isinstance(profile, dict)
+    }
+    for record in records:
+        if record and (profile := by_holder.get(str(record.get("steam_id")))):
+            record["avatar_hash"] = profile.get("avatar_hash")
+            if not record.get("player_name"):
+                record["player_name"] = profile.get("alias") or profile.get("name") or profile.get("display_name")
+
+
 def record_result(
     ctx: RequestContext,
     title: str,
@@ -512,9 +531,18 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
                     for t in ("NUB", "PRO")
                 )
             )
+            target = None
+            if ctx.platform == "qq":
+                if name == "pb" and not any(records):
+                    target = {"steam_id": steamid}
+                    await add_record_profiles([target])
+                else:
+                    await add_record_profiles(records)
             result = record_result(
                 ctx, map_name, list(zip(("NUB", "PRO"), records)), scope
             )
+            if target:
+                result.data["target_player"] = target
             result.links = [
                 (
                     text(ctx, "Map leaderboard", "地图排名"),
@@ -573,6 +601,8 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
         return await reviews(ctx, name, request, map_data, steamid)
     if name == "pr":
         record = await fetch_personal_recent(steamid, scope)
+        if ctx.platform == "qq":
+            await add_record_profiles([record])
         result = record_result(
             ctx,
             record.get("map_name", "PR") if record else "PR",
@@ -667,7 +697,7 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
             fields=[
                 (
                     text(ctx, en, zh),
-                    f"{assignments[k].map_name} · T{assignments[k].map_tier}"
+                    f"{assignments[k].map_name}  · T{assignments[k].map_tier}  "
                     if assignments.get(k)
                     else "—",
                 )

@@ -17,7 +17,7 @@
         "type": "markdown",
         "data": {
           "markdown": {
-            "content": "# Player Name 的`个人最佳`\n\n![bkz_cakewalk](https://gokztop-1312466598.cos.ap-guangzhou.myqcloud.com/map-images/bkz_cakewalk.webp)\n\n## 地图信息\n- 地图:　　bkz_cakewalk\n- 难度:　　T3\n- 模式:　　KZT\n\n## 存点记录\n- 玩家:　　Player Name\n- 模式:　　KZT\n- 用时:　　1分01秒250\n- 排名:　　42/1,280\n- 存点数:　2\n- 分数:　　123\n- Rating:　9.5\n- 服务器:　Test Server\n- 2026年10月1日 18:00\n\n## 裸跳记录\n- 玩家:　　Player Name\n- 模式:　　KZT\n- 用时:　　1分01秒250\n- 排名:　　18/460\n- 分数:　　123\n- Rating:　9.5\n- 服务器:　Test Server\n- 2026年10月1日 18:00"
+            "content": "# ![头像 #24px #24px](https://fastdl.axekz.cn/qq-record-images/avatars/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_full.jpg?v=2) [Player Name](https://gokz.top/profile/76561197960278073) on [bkz\\_cakewalk](https://gokz.top/maps/bkz_cakewalk/maptop)  · T1  \n\n![地图预览 #640px #360px](https://fastdl.axekz.cn/qq-record-images/maps/bkz_cakewalk.webp)\n\n## NUB / PRO 记录\n\n- KZT · 1分01秒250 · 0 TPs\n- NUB · 123 分 · 排名 42/1280 · Rating 9.5\n- PRO · 123 分 · 排名 18/460 · Rating 9.5\n- Test Server · 2026年10月1日 18:00"
           }
         }
       },
@@ -30,9 +30,26 @@
                 {
                   "buttons": [
                     {
+                      "id": "pb_wr",
+                      "render_data": {
+                        "label": "WR",
+                        "visited_label": "查询中",
+                        "style": 1
+                      },
+                      "action": {
+                        "type": 2,
+                        "permission": {
+                          "type": 2
+                        },
+                        "data": "/wr bkz_cakewalk -m KZT",
+                        "reply": true,
+                        "enter": true
+                      }
+                    },
+                    {
                       "id": "pb_progress",
                       "render_data": {
-                        "label": "地图提升",
+                        "label": "提升",
                         "visited_label": "查询中",
                         "style": 1
                       },
@@ -78,7 +95,7 @@
         "type": "markdown",
         "data": {
           "markdown": {
-            "content": "# bkz_cakewalk `世界记录`\n\n![bkz_cakewalk](https://gokztop-1312466598.cos.ap-guangzhou.myqcloud.com/map-images/bkz_cakewalk.webp)\n\n## 地图信息\n- 地图:　　bkz_cakewalk\n- 难度:　　T3\n- 模式:　　KZT\n\n## Overall世界纪录\n- 玩家:　　Player Name\n- 模式:　　KZT\n- 用时:　　1分01秒250\n- 存点数:　2\n- 分数:　　123\n- 服务器:　Test Server\n- 2026年10月1日 18:00\n\n## 裸跳世界纪录\n- 玩家:　　Player Name\n- 模式:　　KZT\n- 用时:　　1分01秒250\n- 分数:　　123\n- 服务器:　Test Server\n- 2026年10月1日 18:00"
+            "content": "# 世界记录 [bkz\\_cakewalk](https://gokz.top/maps/bkz_cakewalk/maptop)  · T1  \n\n![地图预览 #640px #360px](https://fastdl.axekz.cn/qq-record-images/maps/bkz_cakewalk.webp)\n\n## NUB / PRO 世界记录\n\n- ![头像 #24px #24px](https://fastdl.axekz.cn/qq-record-images/avatars/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_full.jpg?v=2) [Player Name](https://gokz.top/profile/76561197960278073)\n- KZT · 1分01秒250 · 0 TPs · 123 分\n- Test Server · 2026年10月1日 18:00"
           }
         }
       },
@@ -91,9 +108,26 @@
                 {
                   "buttons": [
                     {
+                      "id": "pb_wr",
+                      "render_data": {
+                        "label": "WR",
+                        "visited_label": "查询中",
+                        "style": 1
+                      },
+                      "action": {
+                        "type": 2,
+                        "permission": {
+                          "type": 2
+                        },
+                        "data": "/wr bkz_cakewalk -m KZT",
+                        "reply": true,
+                        "enter": true
+                      }
+                    },
+                    {
                       "id": "pb_progress",
                       "render_data": {
-                        "label": "地图提升",
+                        "label": "提升",
                         "visited_label": "查询中",
                         "style": 1
                       },
@@ -139,7 +173,7 @@
         "type": "markdown",
         "data": {
           "markdown": {
-            "content": "# Player Name 的`近期记录`\n\n![bkz_cakewalk](https://gokztop-1312466598.cos.ap-guangzhou.myqcloud.com/map-images/bkz_cakewalk.webp)\n\n- 地图:　　bkz_cakewalk\n- 难度:　　T1\n- 模式:　　KZT\n- 玩家:　　Player Name\n- 用时:　　1分01秒250\n- 排名:　　42/1,280\n- 存点数:　2\n- 分数:　　123\n- 服务器:　Test Server\n- 2026年10月1日 18:00"
+            "content": "# ![头像 #24px #24px](https://fastdl.axekz.cn/qq-record-images/avatars/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_full.jpg?v=2) [Player Name](https://gokz.top/profile/76561197960278073) 的`近期记录`\n\n![地图预览 #640px #360px](https://fastdl.axekz.cn/qq-record-images/maps/bkz_cakewalk.webp)\n\n- [bkz\\_cakewalk](https://gokz.top/maps/bkz_cakewalk/maptop)  · T1  \n- KZT · 1分01秒250 · 0 TPs\n- NUB · 123 分 · 排名 42/1280\n- PRO · 110 分 · 排名 18/460\n- Test Server · 2026年10月1日 18:00"
           }
         }
       },
@@ -152,9 +186,26 @@
                 {
                   "buttons": [
                     {
+                      "id": "pb_wr",
+                      "render_data": {
+                        "label": "WR",
+                        "visited_label": "查询中",
+                        "style": 1
+                      },
+                      "action": {
+                        "type": 2,
+                        "permission": {
+                          "type": 2
+                        },
+                        "data": "/wr bkz_cakewalk -m KZT",
+                        "reply": true,
+                        "enter": true
+                      }
+                    },
+                    {
                       "id": "pb_progress",
                       "render_data": {
-                        "label": "地图提升",
+                        "label": "提升",
                         "visited_label": "查询中",
                         "style": 1
                       },

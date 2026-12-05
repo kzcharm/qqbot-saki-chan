@@ -1,8 +1,12 @@
 import asyncio
 import math
+import re
+from html import escape
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from textwrap import dedent
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from nonebot import get_driver, logger
@@ -31,6 +35,7 @@ from ..application.models import CommandInput
 from ..config import environment
 from ..presentation.qq_bridge import command_input, query
 from ..presentation.qq_legacy import on_command
+from ..presentation.record_images import IMAGE_BASE, verified_card
 
 pb = on_command('pb', aliases={'personal-best'})
 pr = on_command('pr')
@@ -48,7 +53,6 @@ group_map_names: dict[int, str] = {}  # For group messages
 DEFAULT_MAP = 'bkz_cakewalk'
 GOKZ_TOP_V1 = "https://api.gokz.top/v1"
 GOKZ_TOP_UNAVAILABLE = "GOKZ.TOP API服务暂时不可用，请稍后再试。"
-PR_IMAGE_BASE_URL = "https://gokztop-1312466598.cos.ap-guangzhou.myqcloud.com/map-images"
 
 
 def is_dev_superuser(event: Event) -> bool:
@@ -97,20 +101,33 @@ def pb_action_keyboard(
         actions.append(
             KeyboardBuilder.button(
                 id="pb_self",
-                label="查询我的记录",
+                label="PB",
                 visited_label="查询中",
                 style=1,
                 action_type=2,
                 permission_type=2,
-                action_data=f"/pb {map_name}{mode}",
+                action_data=f"/pb {map_name}",
                 reply=True,
                 enter=True,
             )
         )
     actions.append(
         KeyboardBuilder.button(
+            id="pb_wr",
+            label="WR",
+            visited_label="查询中",
+            style=1,
+            action_type=2,
+            permission_type=2,
+            action_data=f"/wr {map_name}{mode}",
+            reply=True,
+            enter=True,
+        )
+    )
+    actions.append(
+        KeyboardBuilder.button(
             id="pb_progress",
-            label="地图提升",
+            label="提升",
             visited_label="查询中",
             style=1,
             action_type=2,
@@ -148,6 +165,8 @@ def pb_action_keyboard(
             enter=True,
         )
     )
+    if not include_other_modes:
+        return KeyboardBuilder.keyboard(actions)
     if len(actions) >= 3 and len(actions) % 2:
         rows = [
             *(actions[index:index + 2] for index in range(0, len(actions) - 3, 2)),
@@ -163,35 +182,93 @@ def pb_keyboard_message(keyboard, map_name: str):
     return MessageSegment.markdown(MessageMarkdown(content=map_name)) + keyboard
 
 
-def pr_markdown_content(player_name: str, map_name: str, lines: list[str]) -> str:
-    """Render a recent-record card using QQ Markdown and an unordered list."""
-    return "\n\n".join((
-        f"# {player_name} 的`近期记录`",
-        f"![{map_name}]({PR_IMAGE_BASE_URL}/{map_name}.webp)",
-        "\n".join(f"- {line}" for line in lines),
-    ))
+def link_label(value: str) -> str:
+    label = escape(" ".join(value.split()), quote=False)
+    return re.sub(r"([\\`*_~])", r"\\\1", label).replace("[", "&#91;").replace("]", "&#93;")
 
 
-def record_sections_markdown_content(
-    title: str, map_name: str, sections: list[tuple[str, list[str]]]
-) -> str:
-    """Render a titled record card with map image and detail sections."""
-    parts = [f"# {title}", f"![{map_name}]({PR_IMAGE_BASE_URL}/{map_name}.webp)"]
-    for heading, lines in sections:
-        parts.append(f"## {heading}\n" + "\n".join(f"- {line}" for line in lines))
-    return "\n\n".join(parts)
+def player_label(record: dict) -> str:
+    steamid = str(record.get("steam_id") or "")
+    name = link_label(record.get("player_name") or steamid or "未知玩家")
+    if re.fullmatch(r"[0-9]{17}", steamid):
+        name = f"[{name}](https://gokz.top/profile/{steamid})"
+    avatar = record.get("avatar_hash")
+    if isinstance(avatar, str) and re.fullmatch(r"[a-fA-F0-9]{40}", avatar):
+        return f"![头像 #24px #24px]({IMAGE_BASE}/avatars/{avatar.lower()}_full.jpg?v=2)\u00a0{name}"
+    return name
 
 
-def pb_markdown_content(player_name: str, map_name: str, sections: list[tuple[str, list[str]]]) -> str:
-    """Render personal-best sections as one Markdown card."""
-    return record_sections_markdown_content(
-        f"{player_name} 的`个人最佳`", map_name, sections
-    )
+def map_link(map_name: str, tier: int | str) -> str:
+    url = f"https://gokz.top/maps/{quote(map_name, safe='')}/maptop"
+    return f"[{link_label(map_name)}]({url})  · T{tier}  "
 
 
-def wr_markdown_content(map_name: str, sections: list[tuple[str, list[str]]]) -> str:
-    """Render world-record sections titled by map rather than record holder."""
-    return record_sections_markdown_content(f"{map_name} `世界记录`", map_name, sections)
+def bullet_list(lines: list[str]) -> str:
+    return "\n".join(f"- {line}" for line in lines if line)
+
+
+def record_card(title: str, map_name: str, lines: list[str]) -> str:
+    image = f"![地图预览 #640px #360px]({IMAGE_BASE}/maps/{quote(map_name, safe='')}.webp)"
+    return "\n\n".join(filter(None, (f"# {title}", image, bullet_list(lines))))
+
+
+def compact_time(seconds: float) -> str:
+    return format_gruntime(Decimal(str(seconds)))
+
+
+def record_footer(record: dict) -> str:
+    stamp = record.get("created_on") or record.get("updated_on")
+    return " · ".join(filter(None, (
+        record.get("server_name"), record_format_time(stamp) if stamp else None,
+    )))
+
+
+def best_record_card(map_name: str, records: dict, scope: str, *, world: bool, target_player: dict | None = None) -> str:
+    nub, pro = records["NUB"], records["PRO"]
+    first = nub or pro or {}
+    tier = gokz_record_tier({**first, "map_name": map_name})
+    linked_map = map_link(map_name, tier)
+    if world:
+        title = f"世界记录 {linked_map}"
+    else:
+        title = f"{player_label(first or target_player or {})} on {linked_map}"
+    blocks = [record_card(title, map_name, [])]
+    shared = nub and pro and nub.get("uuid") and nub["uuid"] == pro.get("uuid")
+    categories = [("NUB", nub)]
+    if pro:
+        categories.append(("PRO", pro))
+    groups = [categories] if shared else [[entry] for entry in categories]
+    section_type = "世界记录" if world else "记录"
+    for group in groups:
+        record = group[0][1]
+        labels = " / ".join(category for category, _ in group)
+        blocks.append(f"## {labels} {section_type}")
+        if not record:
+            blocks.append(f"- {scope.upper()} 范围内暂无世界记录" if world else f"- {scope.upper()} 范围内暂无通关记录")
+            continue
+        lines = [player_label(record)] if world else []
+        summary = [gokz_record_mode_label(record, scope), compact_time(record["time"])]
+        if record.get("teleports") is not None:
+            summary.append(f"{record['teleports']} TPs")
+        common_points = all(entry["points"] == record["points"] for _, entry in group)
+        if world and common_points:
+            summary.append(f"{record['points']} 分")
+        lines.append(" · ".join(summary))
+        for category, entry in group:
+            if world and common_points:
+                break
+            stats = [category]
+            if not world or not common_points:
+                stats.append(f"{entry['points']} 分")
+            if not world:
+                stats.append(gokz_record_rank_line(entry))
+            if not world and entry.get("rating") is not None:
+                stats.append(f"Rating {entry['rating']}")
+            lines.append(" · ".join(stats))
+        if footer := record_footer(record):
+            lines.append(footer)
+        blocks.append(bullet_list(lines))
+    return "\n\n".join(blocks)
 
 
 def normalize_leaderboard_rank(data: dict) -> dict:
@@ -215,22 +292,21 @@ def normalize_leaderboard_rank(data: dict) -> dict:
 
 def gokz_record_mode_label(record: dict, query_scope: str) -> str:
     """Prefer the concrete mode returned by a GOKZ.TOP record over its scope."""
+    mode = record.get("mode")
+    if str(mode).lower() in {"nkz", "kz_noperfkz"}:
+        return "NKZ"
     try:
-        return format_kzmode(record.get("mode"), "m").upper()
+        label = format_kzmode(mode, "m").upper()
     except (TypeError, ValueError):
-        return format_kzmode(query_scope, "m").upper()
-
-
-def gokz_record_rating_line(record: dict) -> str:
-    """Render the optional v1 record rating without inventing a default value."""
-    rating = record.get("rating")
-    return f"║ Rating:　{rating}" if rating is not None else ""
+        label = format_kzmode(query_scope, "m").upper()
+    return label if label != "OVR" else "未知模式"
 
 
 def gokz_record_rank_line(record: dict) -> str:
     rank, total = record.get("rank"), record.get("total_count")
-    value = f"{rank:,}/{total:,}" if rank is not None and total is not None else "—"
-    return f"排名:　　{value}"
+    if rank is None:
+        return "排名 —"
+    return f"排名 {rank}/{total}" if total is not None else f"排名 {rank}"
 
 
 def gokz_record_tier(record: dict):
@@ -312,49 +388,8 @@ async def _(event: Event, args: Message = CommandArg()):
 
     result = await query(wr, event, "wr", command_input(cd), target=cd.steamid if cd.steamid2 else None)
     map_name = result.data["map_name"]
-    kz_mode = cd.mode
-
-    sections = []
-
-    try:
-        data = result.data["records"]["NUB"]
-        if data:
-            sections.append(("Overall世界纪录", [
-                f"玩家:　　{data['player_name']}",
-                f"模式:　　{gokz_record_mode_label(data, kz_mode)}",
-                f"用时:　　{format_gruntime(data['time'])}",
-                f"存点数:　{data.get('teleports', 'N/A')}",
-                f"分数:　　{data['points']}",
-                f"服务器:　{data['server_name']}",
-                record_format_time(data.get('created_on') or data.get('updated_on')),
-            ]))
-        else:
-            sections.append(("Overall世界纪录", ["未发现记录"]))
-    except GOKZTopAPIError:
-        return await wr.finish(GOKZ_TOP_UNAVAILABLE)
-
-    try:
-        pro = result.data["records"]["PRO"]
-        if pro:
-            sections.append(("裸跳世界纪录", [
-                f"玩家:　　{pro['player_name']}",
-                f"模式:　　{gokz_record_mode_label(pro, kz_mode)}",
-                f"用时:　　{format_gruntime(pro['time'])}",
-                f"分数:　　{pro['points']}",
-                f"服务器:　{pro['server_name']}",
-                record_format_time(pro['created_on']),
-            ]))
-        else:
-            sections.append(("裸跳世界纪录", ["未发现记录"]))
-    except GOKZTopAPIError:
-        return await wr.finish(GOKZ_TOP_UNAVAILABLE)
-
-    concrete_mode = gokz_record_mode_label(data or pro or {}, kz_mode)
-    content = wr_markdown_content(map_name, [
-        ("地图信息", [f"地图:　　{map_name}", f"难度:　　T{MAP_TIERS.get(map_name, '未知')}", f"模式:　　{concrete_mode}"]),
-        *sections,
-    ])
-    await wr.send(MessageSegment.markdown(MessageMarkdown(content=content)) + pb_action_keyboard(
+    content = best_record_card(map_name, result.data["records"], cd.mode, world=True)
+    await wr.send(MessageSegment.markdown(MessageMarkdown(content=await verified_card(content))) + pb_action_keyboard(
         event, cd, map_name, include_other_modes=False,
     ))
 
@@ -376,25 +411,21 @@ async def handle_pr(bot: Bot, event: Event, args: Message = CommandArg()):
         return await pr.finish(GOKZ_TOP_UNAVAILABLE)
     if not data:
         return await pr.finish("未找到最近跳图记录")
-    player_name = data.get("player_name", "未知玩家")
+    player_name = player_label(data)
     # v1 records carry their own tier.  Prefer it so new maps retain both
     # their display tier and their /pr compliment eligibility.
     map_tier = gokz_record_tier(data)
 
+    map_name = data["map_name"]
     lines = [
-        f"地图:　　{data['map_name']}",
-        f"难度:　　T{map_tier}",
-        f"模式:　　{gokz_record_mode_label(data, cd.mode)}",
-        f"玩家:　　{player_name}",
-        f"用时:　　{format_gruntime(data['time'])}",
-        gokz_record_rank_line(data),
-        f"存点数:　{data['teleports']}",
-        f"分数:　　{data['points']}",
-        f"服务器:　{data['server_name']}",
-        record_format_time(data['created_on']),
+        map_link(map_name, map_tier),
+        f"{gokz_record_mode_label(data, cd.mode)} · {compact_time(data['time'])} · {data['teleports']} TPs",
+        *(f"{kind} · {row['points']} 分 · {gokz_record_rank_line(row)}"
+          for kind, row in data["rankings"].items()),
+        record_footer(data),
     ]
-    content = pr_markdown_content(player_name, data['map_name'], lines)
-    await bot.send(event, MessageSegment.markdown(MessageMarkdown(content=content)) + pb_action_keyboard(
+    content = record_card(f"{player_name} 的`近期记录`", map_name, lines)
+    await bot.send(event, MessageSegment.markdown(MessageMarkdown(content=await verified_card(content))) + pb_action_keyboard(
         event, cd, data['map_name'], include_other_modes=False,
     ))
     compliment_record = {**data, "map_tier": map_tier}
@@ -423,57 +454,9 @@ async def map_pb(bot: Bot, event: Event, args: Message = CommandArg()):
 
     result = await query(pb, event, "pb", command_input(cd), target=cd.steamid if cd.steamid2 else None)
     map_name = result.data["map_name"]
-    data, pro = result.data["records"]["NUB"], result.data["records"]["PRO"]
-    sections = []
-
-    if data:
-        lines = [
-            f"玩家:　　{data['player_name']}",
-            f"模式:　　{gokz_record_mode_label(data, cd.mode)}",
-            f"用时:　　{format_gruntime(data['time'])}",
-            gokz_record_rank_line(data),
-            f"存点数:　{data['teleports']}",
-            f"分数:　　{data['points']}",
-        ]
-        if rating_line := gokz_record_rating_line(data):
-            lines.append(rating_line.removeprefix("║ "))
-        lines.extend((
-            f"服务器:　{data['server_name']}",
-            record_format_time(data['created_on']),
-        ))
-        sections.append(("存点记录", lines))
-    else:
-        sections.append(("存点记录", ["未发现记录"]))
-
-    if pro:
-        lines = [
-            f"玩家:　　{pro['player_name']}",
-            f"模式:　　{gokz_record_mode_label(pro, cd.mode)}",
-            f"用时:　　{format_gruntime(pro['time'])}",
-            gokz_record_rank_line(pro),
-            f"分数:　　{pro['points']}",
-        ]
-        if rating_line := gokz_record_rating_line(pro):
-            lines.append(rating_line.removeprefix("║ "))
-        lines.extend((
-            f"服务器:　{pro['server_name']}",
-            record_format_time(pro['created_on']),
-        ))
-        sections.append(("裸跳记录", lines))
-    else:
-        sections.append(("裸跳记录", ["未发现记录"]))
-
-    player_name = (data or pro or {}).get("player_name", "未知玩家")
-    concrete_mode = gokz_record_mode_label(data or pro or {}, cd.mode)
-    content = pb_markdown_content(player_name, map_name, [
-        ("地图信息", [
-            f"地图:　　{map_name}",
-            f"难度:　　T{MAP_TIERS.get(map_name, '未知')}",
-            f"模式:　　{concrete_mode}",
-        ]),
-        *sections,
-    ])
-    await bot.send(event, MessageSegment.markdown(MessageMarkdown(content=content)) + pb_action_keyboard(
+    content = best_record_card(map_name, result.data["records"], cd.mode, world=False,
+                               target_player=result.data.get("target_player"))
+    await bot.send(event, MessageSegment.markdown(MessageMarkdown(content=await verified_card(content))) + pb_action_keyboard(
         event, cd, map_name, include_other_modes=False,
     ))
 

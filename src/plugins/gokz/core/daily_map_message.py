@@ -38,7 +38,7 @@ DAILY_INTROS = (
 )
 
 NEW_MAP_INTROS = (
-    "🗺️ 开荒新图 {new_map} {new_map_tier}！第一个通关的会是你吗？",
+    "🗺️ 开荒新图 {new_map}  · {new_map_tier}！第一个通关的会是你吗？",
     "新图开荒！{new_map_tier}难度，小心别摔键盘哦～(´･ω･`)",
     "✨ 开荒新图：{new_map}，连跳大冒险开始！",
     "新图摸黑跳？别怕，死多了路就熟了！{new_map_tier}等你来盘！",
@@ -46,41 +46,41 @@ NEW_MAP_INTROS = (
     "新图 {new_map} 上线！{new_map_tier}难度，敢不敢来试试？",
     "开荒时间到！这张{new_map_tier}新图能让你怀疑人生吗？😏",
     "🧭 新图开荒指南：多跳、多死、多记点，{new_map_tier}也变简单！",
-    "{new_map} {new_map_tier} 开荒中！跳不过去就多练，别放弃！",
+    "{new_map}  · {new_map_tier} 开荒中！跳不过去就多练，别放弃！",
     "新图开荒最快乐的事：发现捷径！{new_map_tier}图里藏了多少？",
     "💥 {new_map_tier}新图来炸场！{new_map} 准备好被征服了吗？",
     "开荒新图就像开盲盒，{new_map_tier}可能是惊吓也可能是惊喜～😆",
-    "新图 {new_map} {new_map_tier}：连跳党的福音，手残党的噩梦？",
+    "新图 {new_map}  · {new_map_tier}：连跳党的福音，手残党的噩梦？",
     "🚀 开荒新图，冲就完事！{new_map_tier}难度，跳到起飞！",
-    "今天的新图有点硬核，{new_map_tier} {new_map}，敢来挑战的都是勇士！",
+    "今天的新图有点硬核，{new_map}  · {new_map_tier}，敢来挑战的都是勇士！",
     "新图开荒不迷路，跟着感觉跳！{new_map_tier} bhop 走起～(•̀ᴗ•́)و",
-    "{new_map} {new_map_tier} 开荒队招募中！要求：不怕死，有耐心～",
-    "新图第一跳由你开始！{new_map_tier} {new_map}，记录等你来写！",
+    "{new_map}  · {new_map_tier} 开荒队招募中！要求：不怕死，有耐心～",
+    "新图第一跳由你开始！{new_map}  · {new_map_tier}，记录等你来写！",
     "🌟 开荒新图，把{new_map_tier}跳成T2就是你的终极目标！加油～",
     "{new_map_tier}新图开荒，建议带上护腕和好心态，我们图里见！",
 )
 
 IMPROVEMENT_MAP_INTROS = (
-    "🔥 挑战旧图 {old_map} {old_map_tier}！老图新跳，手感还在吗？",
-    "旧图回归！{old_map_tier} {old_map}，曾经的痛还记得吗？来复仇！",
+    "🔥 挑战旧图 {old_map}  · {old_map_tier}！老图新跳，手感还在吗？",
+    "旧图回归！{old_map}  · {old_map_tier}，曾经的痛还记得吗？来复仇！",
     "💪 挑战旧图：{old_map}，刷个新纪录证明自己！",
-    "老图不老的秘诀：每次跳都有新感觉！{old_map_tier} {old_map} 走起～",
-    "🎯 旧图挑战赛！{old_map_tier} {old_map}，看谁是最速传说？",
+    "老图不老的秘诀：每次跳都有新感觉！{old_map}  · {old_map_tier} 走起～",
+    "🎯 旧图挑战赛！{old_map}  · {old_map_tier}，看谁是最速传说？",
     "这张{old_map_tier}旧图，当年卡了半小时，今天几把过？😤",
-    "{old_map} {old_map_tier} 再次挑战！肌肉记忆唤醒中…",
-    "旧图就像老朋友，{old_map_tier} {old_map} 今天也要好好“叙旧”～",
+    "{old_map}  · {old_map_tier} 再次挑战！肌肉记忆唤醒中…",
+    "旧图就像老朋友，{old_map}  · {old_map_tier} 今天也要好好“叙旧”～",
     "挑战旧图，找回初心！{old_map_tier} 难度，轻松中带着细节～",
-    "🔄 旧图重刷，记录刷新！{old_map} {old_map_tier} 就等你来破！",
-    "今天挑战旧图，{old_map_tier} {old_map} 不要小看，细节决定成败！",
+    "🔄 旧图重刷，记录刷新！{old_map}  · {old_map_tier} 就等你来破！",
+    "今天挑战旧图，{old_map}  · {old_map_tier} 不要小看，细节决定成败！",
     "曾几何时{old_map_tier}也是天堑，如今是不是如履平地？来试试！",
-    "🏆 旧图挑战：{old_map} {old_map_tier}，全服最快是你吗？",
-    "旧图刷起来就是亲切！{old_map_tier} {old_map}，跳完还能教萌新～",
+    "🏆 旧图挑战：{old_map}  · {old_map_tier}，全服最快是你吗？",
+    "旧图刷起来就是亲切！{old_map}  · {old_map_tier}，跳完还能教萌新～",
     "挑战旧图 {old_map_tier}，不为别的，就为那份熟悉的手感！",
-    "{old_map} {old_map_tier}，经典永流传，今天再来亿遍！",
-    "旧图新跳，温故知新！{old_map_tier} {old_map} 里藏着多少回忆？",
+    "{old_map}  · {old_map_tier}，经典永流传，今天再来亿遍！",
+    "旧图新跳，温故知新！{old_map}  · {old_map_tier} 里藏着多少回忆？",
     "💥 挑战旧图，把{old_map_tier}跳出T1的流畅感，你可以的！",
-    "今天旧图专场！{old_map} {old_map_tier}，看看谁还在坚持～",
-    "老图虐我千百遍，我待老图如初恋！{old_map_tier} {old_map} 冲！",
+    "今天旧图专场！{old_map}  · {old_map_tier}，看看谁还在坚持～",
+    "老图虐我千百遍，我待老图如初恋！{old_map}  · {old_map_tier} 冲！",
 )
 
 DAILY_OUTROS = (
@@ -133,7 +133,7 @@ def daily_map_message(assignments: Mapping[str, DailyMapAssignment], assignment_
         assignment = assignments.get(daily_type)
         lines.append(f"## {label}")
         if assignment:
-            lines.extend((_render_copy(random.choice(templates), assignment_date, assignments), f"[{assignment.map_name}]({_map_url(assignment.map_name)}) · T{assignment.map_tier}"))
+            lines.extend((_render_copy(random.choice(templates), assignment_date, assignments), f"[{assignment.map_name}]({_map_url(assignment.map_name)})  · T{assignment.map_tier}  "))
         else:
             lines.append(empty_message)
         lines.append("")

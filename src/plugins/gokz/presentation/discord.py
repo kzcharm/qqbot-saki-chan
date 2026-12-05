@@ -188,9 +188,8 @@ def style_records(embed: Embed, result: Result) -> None:
         if result.links
         else f"https://gokz.top/maps/{quote(result.title, safe='')}/maptop"
     )
-    embed.description = f"[**{result.title}**]({link})" + (
-        f" · **T{tier}**" if tier is not None else ""
-    )
+    suffix = f"  · **T{tier}**  " if tier is not None else ""
+    embed.description = f"[**{result.title}**]({link}){suffix}"
 
 
 def style_bans(embed: Embed, result: Result) -> None:
@@ -360,7 +359,7 @@ def style_servers(embed: Embed, result: Result) -> None:
         live = row.get("live_status") or {}
         map_name = str(live.get("map") or "Unknown map")
         map_url = f"https://gokz.top/maps/{quote(map_name, safe='')}/maptop"
-        tier = f" · **T{row['map_tier']}**" if row.get("map_tier") is not None else ""
+        tier = f"  · **T{row['map_tier']}**  " if row.get("map_tier") is not None else ""
         count = f"{live.get('player_count', 0)}/{live.get('max_players', 0)}"
         roster = " · ".join(
             str(p.get("name", "")).replace("`", "")[:24]

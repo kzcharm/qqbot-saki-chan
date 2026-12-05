@@ -590,7 +590,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         bot = Bot(adapter, "123", BotInfo(id="123", token="fake", secret="fake"))
         result = Result(
             "bkz_cakewalk",
-            data={"map_name": "bkz_cakewalk", "records": {"NUB": None, "PRO": None}},
+            data={"map_name": "bkz_cakewalk", "records": {"NUB": None, "PRO": None},
+                  "target_player": {"player_name": "Player", "steam_id": "76561197960278073"}},
         )
         with (
             patch.object(service, "execute", AsyncMock(return_value=result)) as execute,
@@ -601,7 +602,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(execute.call_args.args[0].platform, "qq")
             self.assertEqual(execute.call_args.args[1], "pb")
             send.assert_awaited_once()
-            self.assertIn("个人最佳", str(send.call_args))
+            title = send.call_args.args[1][0].data["markdown"].content.splitlines()[0]
+            self.assertEqual(title, r"# [Player](https://gokz.top/profile/76561197960278073) on [bkz\_cakewalk](https://gokz.top/maps/bkz_cakewalk/maptop)  · T3  ")
         event = C2CMessageCreateEvent.model_validate(
             {
                 "id": "q-card",

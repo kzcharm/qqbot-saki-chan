@@ -77,13 +77,25 @@ class TestGOKZTopAPI(unittest.IsolatedAsyncioTestCase):
     async def test_recent_personal_best_prefers_newest_created_time(self):
         pro_record = {**RECORD, "teleports": 0, "created_on": "2026-08-26T13:00:00+00:00"}
         with patch.object(
-            self.gokz_top, "fetch_json", AsyncMock(side_effect=[[RECORD], [pro_record], RANKS])
+            self.gokz_top, "fetch_json", AsyncMock(side_effect=[[{**RECORD, "uuid": "older"}], [pro_record], RANKS])
         ) as fetch:
             record = await self.gokz_top.fetch_personal_recent("76561198000000000", "KZT")
 
         self.assertEqual(record["created_on"], pro_record["created_on"])
         self.assertEqual(record["rank"], 42)
-        self.assertEqual(fetch.await_args.kwargs["params"]["type"], "NUB")
+        self.assertEqual(fetch.await_args.kwargs["params"]["type"], "PRO")
+        self.assertEqual(list(record["rankings"]), ["PRO"])
+
+    async def test_recent_shared_pb_preserves_both_scores_and_ranks(self):
+        nub = {**RECORD, "teleports": 0}
+        pro = {**nub, "points": 89}
+        pro_ranks = {"data": [{"record_uuid": nub["uuid"], "rank": 4, "total_count": 130}]}
+        with patch.object(self.gokz_top, "fetch_json", AsyncMock(side_effect=[[nub], [pro], RANKS, pro_ranks])):
+            record = await self.gokz_top.fetch_personal_recent("76561198000000000", "KZT")
+        self.assertEqual(record["rankings"], {
+            "NUB": {"points": 100, "rank": 42, "total_count": 1280},
+            "PRO": {"points": 89, "rank": 4, "total_count": 130},
+        })
 
     async def test_empty_records_skip_rank_lookup(self):
         with patch.object(self.gokz_top, "fetch_json", AsyncMock(return_value=[])) as fetch:

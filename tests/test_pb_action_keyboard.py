@@ -48,11 +48,16 @@ class TestPbActionKeyboard(unittest.TestCase):
         first_button = rows[0].buttons[0]
 
         self.assertEqual(first_button.id, "pb_self")
-        self.assertEqual(first_button.render_data.label, "查询我的记录")
-        self.assertEqual(first_button.action.data, "/pb kz_surf_larry -m KZT")
+        self.assertEqual([button.render_data.label for button in rows[0].buttons],
+                         ["PB", "WR", "提升", "评分"])
+        self.assertEqual(first_button.action.data, "/pb kz_surf_larry")
         self.assertEqual([[button.id for button in row.buttons] for row in rows], [
-            ["pb_self", "pb_progress", "pb_rate"],
+            ["pb_self", "pb_wr", "pb_progress", "pb_rate"],
         ])
+        wr_button = rows[0].buttons[1]
+        self.assertEqual(wr_button.render_data.label, "WR")
+        self.assertEqual(wr_button.action.data, "/wr kz_surf_larry -m KZT")
+        self.assertTrue(wr_button.action.enter)
 
     def test_private_query_does_not_include_self_record_action(self):
         event = SimpleNamespace()
@@ -69,4 +74,4 @@ class TestPbActionKeyboard(unittest.TestCase):
             for button in row.buttons
         ]
 
-        self.assertEqual(button_ids, ["pb_progress", "pb_rate"])
+        self.assertEqual(button_ids, ["pb_wr", "pb_progress", "pb_rate"])
