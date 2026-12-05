@@ -20,6 +20,10 @@ Tests compare complete QQ message payloads with pre-refactor snapshots, freeze t
 
 Both platforms verify codes with `QQ_BOT_SECRET`. Discord bindings and mode preferences are stored locally under platform-qualified account IDs. This does not modify the website's Discord social links. Modes and daily map assignments are independent across platforms. Automatic voice compliments are QQ-only.
 
+In QQ group chats, `/pr` can send one voice compliment per record. Voice compliments are off by default. A bot superuser can type `/compliment on` or `/compliment off` in a group to change its saved setting. Private chats receive the record card only.
+
+Runs worth at least 800 points qualify at any tier, including repeat clears. Below 800 points, only a player's verified first clear of a T6+ map and stage across all modes qualifies. The bot reserves “裸跳” praise for runs with a confirmed teleport count of zero.
+
 ## Adapter configuration
 
 Set `QQ_BOTS` and/or `DISCORD_BOTS` and optionally `BOT_PLATFORMS=qq,discord`. Omit `BOT_PLATFORMS` to enable configured accounts automatically. Discord uses native slash commands and does not require Message Content intent. Example (replace the placeholder securely):
@@ -77,6 +81,7 @@ The catalog is the source for QQ panel descriptions, shared help text, and Disco
 | `/feedback` | 查看反馈与交流群入口 | Typed command |
 | `/group_info` | 查看会话 ID 与默认服务器 | Group-specific |
 | `/set_server` | 设置群组默认服务器 | Administrator only |
+| `/compliment` | 开关本群语音夸奖 | Bot superuser only |
 | `/group_rank` | 查看群内已绑定玩家排名 | Administrator only |
 
 > 该机器人支持添加到好友列表私聊命令使用, 机器人会自动同意

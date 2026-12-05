@@ -8,7 +8,7 @@
     "src/plugins/gokz/core/keyboard.py": "9a7b73315233dd399d06c97b22549cacb93dc1ab4aaa2ab914c5a0c518579208",
     "src/plugins/gokz/core/rate_message.py": "2b1bee71b009d8f602a09e4e2f818003b863457772c52a9a76cdd760547c91f0",
     "src/plugins/gokz/core/formatter.py": "f643b1c7babb5eaa5e65c4983d7141e0c98fc88ca5a65d3fe56b3a0664c1e61a",
-    "src/plugins/gokz/core/pr_compliment.py": "cfa33bbd6219bca732b881a694a741b610e29d91e96c434a46f047657eac097a",
+    "src/plugins/gokz/core/pr_compliment.py": "edc3faa3b312de3f22e0230d97435e9dc2f5814bd7c5377b76ee93ea73f25f79",
     "src/plugins/gokz/core/server_status.py": "68c7883f72622d73024443935650846733d28e8215fecab7952267f0bc2ba361",
     "src/plugins/gokz/core/group_settings.py": "6008fe6bbe3ecd7c8bd8ac87770fddbc42cba4d75df20159548c3deff0d23f88",
     "src/plugins/gokz/core/command_panel.py": "dfc9bfecc537042c7a9289a66abaf4ec24530ec9bfb62ff9270fc2c9bbd33b08"

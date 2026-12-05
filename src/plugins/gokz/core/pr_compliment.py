@@ -1,4 +1,4 @@
-"""One-time, TTS-safe compliments for notable first GOKZ completions."""
+"""One-time voice compliments for high scores and difficult first clears."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any
 import aiohttp
 from nonebot import logger
 from nonebot.adapters.qq import MessageSegment
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
@@ -23,14 +24,16 @@ from src.plugins.gokz.config import (
     FISH_AUDIO_REFERENCE_ID,
 )
 from src.plugins.gokz.core.formatter import format_gruntime
+from src.plugins.gokz.core.group_settings import group_chat_id
 from src.plugins.gokz.db.db import engine
-from src.plugins.gokz.db.models import ComplimentedRun
+from src.plugins.gokz.db.models import ComplimentedNativeRun, ComplimentedRun, GroupComplimentSetting
 
 
 GOKZ_TOP_V1 = "https://api.gokz.top/v1"
 FISH_TTS_URL = "https://api.fish.audio/v1/tts"
 MAX_SPEECH_LENGTH = 120
 MAX_GENERATION_ATTEMPTS = 4
+HIGH_SCORE_POINTS = 800
 JAPANESE_COMPLIMENT_PROBABILITY = 0.2
 PLAYER_NAME_PROBABILITY = 0.5
 DESUWA_PROBABILITY = 0.5
@@ -49,6 +52,10 @@ ALLOWED_TTS_TAGS = {
 }
 TTS_TAG_RE = re.compile(r"\[([^\[\]]+)\]")
 ASCII_DESUWA_RE = re.compile(r"\bdesuwa\b", re.IGNORECASE)
+CHECKPOINT_WORDS = re.compile(
+    r"裸跳|存[点點档檔]|传送|傳送|チェックポイント|テレポ|ノーセーブ|checkpoint|teleport|\b(?:\d+\s*)?tps?\b",
+    re.IGNORECASE,
+)
 
 
 def _record_list(payload: Any) -> list[dict[str, Any]]:
@@ -66,7 +73,7 @@ def _integer(value: Any) -> int:
         return 0
 
 
-async def first_ovr_record_id(record: Mapping[str, Any], steamid: str) -> int | None:
+async def first_ovr_record_id(record: Mapping[str, Any], steamid: str) -> int | str | None:
     """Return the GOKZ Top ID when this GlobalAPI run is the first OVR completion."""
     record_id = record.get("id")
     map_id = record.get("map_id")
@@ -100,6 +107,10 @@ async def first_ovr_record_id(record: Mapping[str, Any], steamid: str) -> int | 
     if not entries:
         return None
     first = entries[0]
+    if record.get("uuid") and first.get("uuid"):
+        if record["uuid"] != first["uuid"]:
+            return None
+        return first.get("id") if first.get("id") is not None else str(first["uuid"])
     if isinstance(record_id, int):
         return record_id if first.get("id") == record_id else None
     # GlobalAPI is the source for `/pr`; when it does not expose a GOKZ Top
@@ -117,17 +128,44 @@ async def is_first_ovr_completion(record: Mapping[str, Any], steamid: str) -> bo
     return await first_ovr_record_id(record, steamid) is not None
 
 
+def run_points(record: Mapping[str, Any]) -> int:
+    scores = [_integer(record.get("points"))]
+    for ranking in record.get("rankings", {}).values():
+        scores.append(_integer(ranking.get("points")))
+    return max(scores)
+
+
 def is_notable_run(record: Mapping[str, Any]) -> bool:
-    return _integer(record.get("points")) > 800 or _integer(
+    return run_points(record) >= HIGH_SCORE_POINTS or _integer(
         record.get("map_tier") or record.get("tier")
     ) >= 6
 
 
-def claim_run(record_id: int) -> bool:
+def compliments_enabled(group_id: str) -> bool:
+    with Session(engine) as session:
+        setting = session.get(GroupComplimentSetting, group_id)
+        return setting is not None and setting.is_enabled
+
+
+def set_compliments_enabled(group_id: str, is_enabled: bool) -> None:
+    statement = insert(GroupComplimentSetting).values(group_id=group_id, is_enabled=is_enabled)
+    with Session(engine) as session:
+        session.execute(statement.on_conflict_do_update(
+            index_elements=["group_id"], set_={"is_enabled": is_enabled}
+        ))
+        session.commit()
+
+
+def claim_run(record_id: int | str) -> bool:
     """Atomically claim a record. A duplicate claim means no new voice message."""
     with Session(engine) as session:
         try:
-            session.add(ComplimentedRun(record_id=record_id))
+            claim = (
+                ComplimentedRun(record_id=record_id)
+                if isinstance(record_id, int)
+                else ComplimentedNativeRun(record_uuid=record_id)
+            )
+            session.add(claim)
             session.commit()
             return True
         except IntegrityError:
@@ -135,10 +173,11 @@ def claim_run(record_id: int) -> bool:
             return False
 
 
-def release_run_claim(record_id: int) -> None:
+def release_run_claim(record_id: int | str) -> None:
     """Permit a later `/pr` retry when generation or delivery failed."""
     with Session(engine) as session:
-        run = session.get(ComplimentedRun, record_id)
+        model = ComplimentedRun if isinstance(record_id, int) else ComplimentedNativeRun
+        run = session.get(model, record_id)
         if run:
             session.delete(run)
             session.commit()
@@ -153,8 +192,7 @@ def build_compliment_prompt(
 语气克制、有教养、略带高傲的大小姐感。可以轻微调侃或不情愿地认可，但绝不能羞辱、阴阳怪气、夸大成绩、直接扮演角色或引用角色台词。
 夸赞要求：每条播报必须至少包含一个明确的褒义评价词，例如厉害、漂亮、出色、完美、精彩、惊人、漂亮极了、无可挑剔。不能只停留在还算利落、勉强认可这类模糊中性词。
 傲娇表达可按需使用：采用先抑后扬、不情愿承认或嫌弃中带肯定的结构，例如以真是的、受不了、虽然不想说、本来想挑刺的、真拿你没办法开头，后半句直接给出肯定；也可用算你厉害、这波我认了、给你点个赞吧收束。不要每条都使用这种结构。
-播报切入点可以从以下维度自然发散：零存点、用时、分数、地图特征、操作细腻度、听觉流畅感、反差点评、节奏感、身心状态推测、结果导向。避免每次都以“零存点”开头，避免重复使用“干净利落”“一气呵成”“跑穿”等套话。
-关于零存点的表达：优先使用“裸跳”及其自然变体，例如全程裸跳、裸跳收掉、裸跳跑完、直接裸跳、裸跳过图。仅在需要偶尔变化时，才使用“零存点”“没碰存点”等替代，这类替代表达占比不超过三成。禁止每句都固定使用同一词组。
+可以围绕用时、分数、难度或完成成绩选取一两个重点。避免重复使用“干净利落”“一气呵成”“跑穿”等套话。
 标签使用规则：Fish S2 标签最多两个，可选 [calm]、[confident]、[satisfied]、[proud]、[surprised]、[soft tone]、[emphasis]、[chuckling]、[sighing]、[break]、[long-break]。标签不算句子，不能单独输出，必须接完整中文播报正文。
 成绩处理规则：从真实存在的零存点、首次完成、高分、高难度、PB 提升、高排名、Server Record 或 World Record 中随机挑一到两个重点，不要虚构未提供的成就。若成绩信息标为首次完成未验证，禁止使用或暗示首次完成、首通、第一次跑完、第一次裸跳等说法。
 玩家名与语气词规则：玩家名每次随机决定是否提及；日文“ですわ”每次随机决定是否使用。"""
@@ -168,8 +206,13 @@ def build_compliment_prompt(
         "地图难度": f"T{record.get('map_tier') or record.get('tier') or 0}",
         "模式": record.get("mode"),
         "用时": format_gruntime(float(record.get("time") or 0)),
-        "存点数": int(record.get("teleports") or 0),
-        "分数": int(record.get("points") or 0),
+        "传送次数": record.get("teleports") if record.get("teleports") is not None else "未知",
+        "传送点评规则": (
+            "已确认零传送，可以用“裸跳”等自然表达。"
+            if str(record.get("teleports")) == "0"
+            else "只夸其他成绩。禁止提及存点、传送或裸跳，也不能暗示全程没有传送。"
+        ),
+        "分数": run_points(record),
         "首次完成": (
             "已验证，是"
             if record.get("first_ovr_completion") is True
@@ -315,11 +358,13 @@ async def generate_compliment(
         except (KeyError, IndexError, TypeError):
             logger.warning("DeepSeek returned an unusable compliment response")
             return None
-        if speech:
+        if speech and (
+            str(record.get("teleports")) == "0" or not CHECKPOINT_WORDS.search(speech)
+        ):
             return speech
         if attempt + 1 < MAX_GENERATION_ATTEMPTS:
-            logger.warning("DeepSeek returned empty speech; retrying /pr compliment generation")
-    logger.warning("DeepSeek returned empty speech after retries; skipping /pr compliment")
+            logger.warning("Retrying unusable /pr compliment")
+    logger.warning("No usable /pr compliment after retries")
     return None
 
 
@@ -366,20 +411,22 @@ async def maybe_send_pr_compliment(
     force: bool = False,
 ) -> None:
     """Best-effort delivery; this must never break the normal `/pr` response."""
-    record_id: int | None = None
+    group_id = group_chat_id(event)
+    if group_id is None or not compliments_enabled(group_id):
+        return
+    record_id: int | str | None = None
     if not force:
         if not is_notable_run(record):
             return
-        # High-score runs are already exceptional and have a stable GlobalAPI ID.
-        # Only T6+ runs need the extra GOKZ Top history round trip to establish a
-        # cross-mode first completion.
-        if _integer(record.get("map_tier") or record.get("tier")) >= 6:
+        if run_points(record) < HIGH_SCORE_POINTS:
             record_id = await first_ovr_record_id(record, steamid)
-            if isinstance(record_id, int):
+            if record_id is not None:
                 record = {**record, "first_ovr_completion": True}
         else:
             record_id = record.get("id")
-        if not isinstance(record_id, int):
+            if record_id is None and record.get("uuid"):
+                record_id = str(record["uuid"])
+        if record_id is None:
             return
         if not claim_run(record_id):
             return
@@ -396,12 +443,19 @@ async def maybe_send_pr_compliment(
         )
         if not text:
             logger.warning(f"No safe /pr compliment text was generated for record {record_id}")
-            release_run_claim(record_id)
+            if record_id is not None:
+                release_run_claim(record_id)
             return
         audio = await synthesize_speech(text)
         if not audio:
             logger.warning(f"No Fish Audio data was generated for record {record_id}")
-            release_run_claim(record_id)
+            if record_id is not None:
+                release_run_claim(record_id)
+            return
+        # A superuser may have disabled voice while generation was in progress.
+        if not compliments_enabled(group_id):
+            if record_id is not None:
+                release_run_claim(record_id)
             return
         await bot.send(event, MessageSegment.file_audio(audio))
     except Exception:

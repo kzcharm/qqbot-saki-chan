@@ -554,6 +554,33 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(execute.await_args.args[2].arguments, arguments)
                     send.assert_awaited_once()
 
+    async def test_only_qq_bot_superusers_can_toggle_the_current_groups_voice(self):
+        from nonebot.adapters.qq import Bot
+        from nonebot.adapters.qq.config import BotInfo
+        from nonebot.adapters.qq.event import GroupMessageCreateEvent
+        from src.plugins.gokz.core.pr_compliment import compliments_enabled
+        from src.qq_adapter import QQAdapter
+
+        if QQAdapter.get_name() not in nonebot.get_adapters():
+            nonebot.get_driver().register_adapter(QQAdapter)
+        bot = Bot(nonebot.get_adapter(QQAdapter), "123", BotInfo(id="123", secret="fake"))
+        with patch.object(nonebot.get_driver().config, "superusers", {"qq:root"}):
+            for user, toggle, enabled in (
+                ("member", "on", False), ("root", "on", True),
+                ("root", "invalid", True), ("root", "off", False),
+            ):
+                event = GroupMessageCreateEvent.model_validate({
+                    "id": f"{user}-{toggle}", "content": f"/compliment {toggle}",
+                    "timestamp": "2026-10-30T10:00:00Z",
+                    "group_id": "voice-group", "group_openid": "voice-group",
+                    "author": {"id": user, "member_openid": user, "member_role": "admin", "bot": False},
+                })
+                with patch.object(Bot, "send", AsyncMock()) as send:
+                    await bot.handle_event(event)
+                    self.assertEqual(send.await_count, int(user == "root"))
+                self.assertEqual(compliments_enabled("voice-group"), enabled)
+                self.assertFalse(compliments_enabled("another-group"))
+
     async def test_qq_record_event_uses_shared_executor_once(self):
         from nonebot.adapters.qq import Bot
         from src.qq_adapter import QQAdapter as Adapter

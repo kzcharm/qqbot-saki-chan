@@ -41,6 +41,8 @@ def load_compliment_module():
     sys.modules[db.__name__] = db
     models = types.ModuleType("src.plugins.gokz.db.models")
     models.ComplimentedRun = object
+    models.ComplimentedNativeRun = object
+    models.GroupComplimentSetting = object
     sys.modules[models.__name__] = models
 
     spec = importlib.util.spec_from_file_location(
@@ -154,7 +156,8 @@ class TestEligibility(unittest.IsolatedAsyncioTestCase):
     def test_score_or_tier_makes_a_run_notable(self):
         self.assertTrue(compliment.is_notable_run({"points": 801, "map_tier": 1}))
         self.assertTrue(compliment.is_notable_run({"points": 1, "map_tier": 6}))
-        self.assertFalse(compliment.is_notable_run({"points": 800, "map_tier": 5}))
+        self.assertTrue(compliment.is_notable_run({"points": 800, "map_tier": 5}))
+        self.assertFalse(compliment.is_notable_run({"points": 799, "map_tier": 5}))
 
     async def test_ovr_history_uses_the_first_record_id(self):
         with patch.object(
@@ -191,6 +194,19 @@ class TestEligibility(unittest.IsolatedAsyncioTestCase):
 
 
 class TestDelivery(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.group = types.SimpleNamespace(group_openid="group")
+        self.enabled = self.enterContext(patch.object(compliment, "compliments_enabled", return_value=True))
+
+    async def test_private_and_disabled_groups_skip_generation_even_when_forced(self):
+        self.enabled.return_value = False
+        with patch.object(compliment, "generate_compliment", AsyncMock()) as generate:
+            await compliment.maybe_send_pr_compliment(AsyncMock(), object(), RECORD, "steamid", force=True)
+            self.enabled.assert_not_called()
+            await compliment.maybe_send_pr_compliment(AsyncMock(), self.group, RECORD, "steamid", force=True)
+            self.enabled.assert_called_once_with("group")
+            generate.assert_not_awaited()
+
     async def test_dev_force_bypasses_eligibility_history_and_deduplication(self):
         record = {"id": 42, "map_tier": 1, "points": 1, "teleports": 2}
         bot = AsyncMock()
@@ -202,7 +218,7 @@ class TestDelivery(unittest.IsolatedAsyncioTestCase):
             patch.object(compliment, "synthesize_speech", AsyncMock(return_value=b"mp3")),
             patch.object(compliment.MessageSegment, "file_audio", return_value=attachment),
         ):
-            await compliment.maybe_send_pr_compliment(bot, object(), record, "steamid", force=True)
+            await compliment.maybe_send_pr_compliment(bot, self.group, record, "steamid", force=True)
         first_run.assert_not_awaited()
         claim.assert_not_called()
         bot.send.assert_awaited_once()
@@ -215,14 +231,14 @@ class TestDelivery(unittest.IsolatedAsyncioTestCase):
             patch.object(compliment, "synthesize_speech", AsyncMock(return_value=b"mp3")),
             patch.object(compliment.MessageSegment, "file_audio", return_value=object()),
         ):
-            await compliment.maybe_send_pr_compliment(bot, object(), RECORD, "steamid", force=True)
+            await compliment.maybe_send_pr_compliment(bot, self.group, RECORD, "steamid", force=True)
         self.assertEqual(
             generate.call_args.kwargs,
             {"include_player_name": True, "allow_desuwa": False, "use_japanese": True},
         )
 
     async def test_high_score_run_skips_gokz_history_and_uses_its_globalapi_id(self):
-        record = {**RECORD, "map_tier": 2, "points": 826, "id": 26331297}
+        record = {**RECORD, "map_tier": 6, "points": 800, "id": 26331297}
         bot = AsyncMock()
         attachment = object()
         with (
@@ -232,7 +248,7 @@ class TestDelivery(unittest.IsolatedAsyncioTestCase):
             patch.object(compliment, "synthesize_speech", AsyncMock(return_value=b"mp3")),
             patch.object(compliment.MessageSegment, "file_audio", return_value=attachment),
         ):
-            await compliment.maybe_send_pr_compliment(bot, object(), record, "steamid")
+            await compliment.maybe_send_pr_compliment(bot, self.group, record, "steamid")
         first_run.assert_not_awaited()
         claim.assert_called_once_with(26331297)
         bot.send.assert_awaited_once()
@@ -244,9 +260,34 @@ class TestDelivery(unittest.IsolatedAsyncioTestCase):
             patch.object(compliment, "claim_run", return_value=False),
             patch.object(compliment, "generate_compliment", AsyncMock()) as generate,
         ):
-            await compliment.maybe_send_pr_compliment(bot, object(), RECORD, "steamid")
+            await compliment.maybe_send_pr_compliment(bot, self.group, RECORD, "steamid")
         generate.assert_not_awaited()
         bot.send.assert_not_awaited()
+
+    async def test_uuid_only_run_qualifies_on_either_displayed_score(self):
+        record = {**RECORD, "id": None, "uuid": "test-run", "points": 720,
+                  "rankings": {"NUB": {"points": 720}, "PRO": {"points": 800}}}
+        with (
+            patch.object(compliment, "first_ovr_record_id", AsyncMock()) as history,
+            patch.object(compliment, "claim_run", return_value=False) as claim,
+        ):
+            await compliment.maybe_send_pr_compliment(AsyncMock(), self.group, record, "steamid")
+        history.assert_not_awaited()
+        claim.assert_called_once_with("test-run")
+
+    async def test_below_threshold_t6_requires_verified_first_clear(self):
+        record = {**RECORD, "points": 799}
+        with (
+            patch.object(compliment, "first_ovr_record_id", AsyncMock(side_effect=[None, 42])),
+            patch.object(compliment, "claim_run", return_value=True) as claim,
+            patch.object(compliment, "generate_compliment", AsyncMock(return_value=None)) as generate,
+            patch.object(compliment, "release_run_claim"),
+        ):
+            await compliment.maybe_send_pr_compliment(AsyncMock(), self.group, record, "steamid")
+            claim.assert_not_called()
+            await compliment.maybe_send_pr_compliment(AsyncMock(), self.group, record, "steamid")
+            claim.assert_called_once_with(42)
+            self.assertTrue(generate.await_args.args[0]["first_ovr_completion"])
 
     async def test_failed_synthesis_releases_the_claim(self):
         bot = AsyncMock()
@@ -257,7 +298,7 @@ class TestDelivery(unittest.IsolatedAsyncioTestCase):
             patch.object(compliment, "synthesize_speech", AsyncMock(return_value=None)),
             patch.object(compliment, "release_run_claim") as release,
         ):
-            await compliment.maybe_send_pr_compliment(bot, object(), RECORD, "steamid")
+            await compliment.maybe_send_pr_compliment(bot, self.group, RECORD, "steamid")
         release.assert_called_once_with(42)
         bot.send.assert_not_awaited()
 
@@ -271,7 +312,7 @@ class TestDelivery(unittest.IsolatedAsyncioTestCase):
             patch.object(compliment, "synthesize_speech", AsyncMock(return_value=b"mp3")),
             patch.object(compliment.MessageSegment, "file_audio", return_value=attachment),
         ):
-            await compliment.maybe_send_pr_compliment(bot, object(), RECORD, "steamid")
+            await compliment.maybe_send_pr_compliment(bot, self.group, RECORD, "steamid")
         bot.send.assert_awaited_once()
         self.assertIs(bot.send.call_args.args[1], attachment)
 
@@ -319,6 +360,24 @@ class _FakeSession:
 
 
 class TestDeepSeekGeneration(unittest.IsolatedAsyncioTestCase):
+    async def test_only_confirmed_zero_teleports_can_receive_bare_run_praise(self):
+        bare = "全程裸跳，漂亮。"
+        neutral = "跑得漂亮。"
+        for teleports in (2, None, 0):
+            with self.subTest(teleports=teleports):
+                session = _FakeSession([
+                    _FakeJsonResponse({"choices": [{"message": {"content": line}}]})
+                    for line in (bare, "没碰存点，厉害。", neutral)
+                ])
+                with (
+                    patch.object(compliment.aiohttp, "ClientSession", return_value=session),
+                    patch.object(compliment, "DEEPSEEK_API_KEY", "deepseek-key"),
+                ):
+                    text = await compliment.generate_compliment(
+                        {**RECORD, "teleports": teleports}, include_player_name=False, allow_desuwa=False
+                    )
+                self.assertEqual(text, bare if teleports == 0 else neutral)
+
     async def test_retries_empty_speech_without_using_a_fallback_template(self):
         session = _FakeSession([
             _FakeJsonResponse({"choices": [{"message": {"content": "[angry]"}}]}),

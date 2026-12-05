@@ -31,6 +31,13 @@ class GroupServerSetting(SQLModel, table=True):
     )
 
 
+class GroupComplimentSetting(SQLModel, table=True):
+    __tablename__ = "qqbot_group_compliment_setting"
+
+    group_id: str = Field(primary_key=True)
+    is_enabled: bool
+
+
 class ComplimentedRun(SQLModel, table=True):
     """A GOKZ record that has claimed its one-time voice compliment."""
 
@@ -41,6 +48,14 @@ class ComplimentedRun(SQLModel, table=True):
         default_factory=datetime.now,
         sa_column=Column(DateTime, default=func.now(), nullable=False),
     )
+
+
+class ComplimentedNativeRun(SQLModel, table=True):
+    """One-time claim for a run without a GlobalAPI integer ID."""
+
+    __tablename__ = "qqbot_complimented_native_run"
+
+    record_uuid: str = Field(primary_key=True)
 
 
 class DailyMapAssignment(SQLModel, table=True):

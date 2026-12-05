@@ -41,6 +41,7 @@ class CommandPanelTests(unittest.TestCase):
         self.assertEqual(len(names), panel.PANEL_ITEM_LIMIT)
         self.assertNotIn("/group_info", names)
         self.assertNotIn("/set_server", names)
+        self.assertNotIn("/compliment", names)
         self.assertNotIn("/活跃", names)
         self.assertNotIn("/pw", names)
         self.assertNotIn("/comment", names)

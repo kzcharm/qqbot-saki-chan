@@ -14,9 +14,11 @@ from nonebot.adapters.qq import Bot, Event, Message, MessageSegment
 from nonebot.adapters.qq.models import MessageMarkdown
 from nonebot.exception import FinishedException
 from nonebot.params import CommandArg
+from nonebot.permission import SUPERUSER
 from src.plugins.gokz.core.command_helper import CommandData
 from src.plugins.gokz.core.config import MAP_TIERS
 from src.plugins.gokz.core.formatter import format_gruntime, record_format_time
+from src.plugins.gokz.core.group_settings import group_chat_id
 from src.plugins.gokz.core.keyboard import KeyboardBuilder
 from src.plugins.gokz.core.kreedz import format_kzmode
 from src.plugins.gokz.core.map_selection import (
@@ -25,6 +27,7 @@ from src.plugins.gokz.core.map_selection import (
 from src.plugins.gokz.core.pr_compliment import (
     is_notable_run,
     maybe_send_pr_compliment,
+    set_compliments_enabled,
 )
 from src.plugins.gokz.core.rate_message import rate_selection_message
 
@@ -39,6 +42,7 @@ from ..presentation.record_images import IMAGE_BASE, verified_card
 
 pb = on_command('pb', aliases={'personal-best'})
 pr = on_command('pr')
+compliment = on_command('compliment', permission=SUPERUSER)
 kz = on_command('kz', aliases={'kzgo'})
 wr = on_command('wr')
 ban_ = on_command('ban')
@@ -397,6 +401,18 @@ async def _(event: Event, args: Message = CommandArg()):
     #     await wr.send(MessageSegment.file_audio(Path('data/gokz/sound/fafnir.silk')))
 
 
+@compliment.handle()
+async def handle_compliment(event: Event, args: Message = CommandArg()):
+    group_id = group_chat_id(event)
+    if group_id is None:
+        return await compliment.finish("请在群聊中使用此指令。")
+    toggle = args.extract_plain_text().strip().lower()
+    if toggle not in {"on", "off"}:
+        return await compliment.finish("用法：/compliment on 或 /compliment off")
+    set_compliments_enabled(group_id, toggle == "on")
+    await compliment.finish("本群已开启语音夸奖。" if toggle == "on" else "本群已关闭语音夸奖。")
+
+
 @pr.handle()
 async def handle_pr(bot: Bot, event: Event, args: Message = CommandArg()):
     cd = CommandData(event, args)
@@ -428,6 +444,8 @@ async def handle_pr(bot: Bot, event: Event, args: Message = CommandArg()):
     await bot.send(event, MessageSegment.markdown(MessageMarkdown(content=await verified_card(content))) + pb_action_keyboard(
         event, cd, data['map_name'], include_other_modes=False,
     ))
+    if group_chat_id(event) is None:
+        return
     compliment_record = {**data, "map_tier": map_tier}
     force_compliment = is_dev_superuser(event)
     if force_compliment or is_notable_run(compliment_record):
