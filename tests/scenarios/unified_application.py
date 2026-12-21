@@ -772,6 +772,32 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                         await service.execute(ctx, "rate", request)
                 self.assertEqual(write.await_count, count)
 
+                for detail in (
+                    "Pending moderation. Your submission is private until approved.",
+                    "This text violates the community rules. Please revise it.",
+                ):
+                    write.return_value = {"detail": detail}
+                    with self.assertRaises(UserError) as error:
+                        await service.execute(
+                            ctx, "comment", CommandInput(arguments=("cakewalk",), comment="test")
+                        )
+                    self.assertEqual(error.exception.en, detail)
+                write.return_value = {
+                    "detail": "Remove the sexually explicit text art.",
+                    "reason_code": "sexual_text_art",
+                    "localized_details": {
+                        "en": "Remove the sexually explicit text art.",
+                        "zh-CN": "请删除色情字符画。",
+                    },
+                }
+                with self.assertRaises(UserError) as error:
+                    await service.execute(
+                        ctx, "comment", CommandInput(arguments=("cakewalk",), comment="test")
+                    )
+                self.assertEqual(error.exception.en, "Remove the sexually explicit text art.")
+                self.assertEqual(error.exception.zh, "请删除色情字符画。")
+                write.return_value = {}
+
     async def test_missing_server_distribution_is_supported_on_both_platforms(self):
         with patch.object(
             service, "read", AsyncMock(return_value={"most_played_server": None})

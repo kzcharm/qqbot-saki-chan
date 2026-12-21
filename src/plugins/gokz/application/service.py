@@ -1021,6 +1021,17 @@ async def reviews(
     url = f"{BASE}/maps/reviews"
     headers = {"X-QQ-Bot-Key": QQ_BOT_SECRET}
     result = await put_json(url, json_data=payload, headers=headers, timeout=30)
+    if isinstance(result, dict):
+        detail = result.get("detail")
+        messages = result.get("localized_details")
+        if isinstance(messages, dict) and isinstance(detail, str):
+            zh = messages.get("zh-CN")
+            if isinstance(zh, str) and zh:
+                raise UserError(detail, zh)
+        if detail == "Pending moderation. Your submission is private until approved.":
+            raise UserError(detail, "评价正在审核中，通过后将自动发布。")
+        if detail == "This text violates the community rules. Please revise it.":
+            raise UserError(detail, "评论违反社区规则，请修改后重试。")
     if not isinstance(result, dict) or result.get("detail"):
         raise UserError(
             "Unable to save your review. Check that you have completed this map.",
