@@ -25,7 +25,7 @@ class TestCommandHelper(unittest.TestCase):
         load_module("src.plugins.gokz.core.kreedz", ROOT / "src/plugins/gokz/core/kreedz.py")
         sys.modules["src.plugins.gokz.db.db"] = types.SimpleNamespace(engine=None)
         sys.modules["src.plugins.gokz.db.models"] = types.SimpleNamespace(User=object)
-        sys.modules["src.plugins.gokz.core.steam_user"] = types.SimpleNamespace(convert_steamid=lambda value, _: value)
+        load_module("src.plugins.gokz.core.steam_user", ROOT / "src/plugins/gokz/core/steam_user.py")
         cls.binding_help_message = object()
         sys.modules["src.plugins.gokz.core.binding_message"] = types.SimpleNamespace(
             binding_help_message=lambda: cls.binding_help_message
@@ -45,6 +45,13 @@ class TestCommandHelper(unittest.TestCase):
 
         self.assertIsNone(parsed["mode"])
         self.assertEqual(parsed["args"], ("innit",))
+
+    def test_only_steamid64_is_accepted_for_player_lookup(self):
+        for arg in ("-s STEAM_0:1:6172", "STEAM_0:1:6172", "-s 12345", "-s 76561197960265728"):
+            self.assertIn("error", self.parse_args(arg))
+        parsed = self.parse_args("kz_test 76561202255233023")
+        self.assertEqual(parsed["args"], ("kz_test",))
+        self.assertEqual(parsed["steamid"], "76561202255233023")
 
     def test_multi_word_server_group_name_remains_positional_arguments(self):
         parsed = self.parse_args("House of Climb")

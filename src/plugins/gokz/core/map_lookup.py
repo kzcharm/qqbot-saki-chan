@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from difflib import SequenceMatcher
 
 from src.plugins.gokz.core.config import MAP_TIERS
@@ -8,13 +9,15 @@ _MIN_AUTOSELECT = 0.80
 _CLOSE_TO_LEADER = 0.10
 
 
-def resolve_map_name(query: str) -> tuple[str | None, list[str]]:
+def resolve_map_name(
+    query: str, catalog: Iterable[str] | None = None
+) -> tuple[str | None, list[str]]:
     """Prefer literal matches, then offer only credible spelling corrections."""
     query = query.strip().casefold()
     if not query:
         return None, []
 
-    names = [(name, name.casefold()) for name in MAP_TIERS]
+    names = [(name, name.casefold()) for name in (MAP_TIERS if catalog is None else catalog)]
     exact = [name for name, full in names if full == query]
     if exact:
         return exact[0], []

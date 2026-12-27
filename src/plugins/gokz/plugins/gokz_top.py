@@ -1,4 +1,4 @@
-
+import shlex
 
 from nonebot import logger
 from nonebot.adapters.qq import Message, MessageSegment
@@ -6,7 +6,7 @@ from nonebot.adapters.qq import MessageEvent as Event
 from nonebot.adapters.qq.models import MessageMarkdown
 from nonebot.params import CommandArg
 from nonebot.permission import SUPERUSER
-from src.plugins.gokz.core.command_helper import CommandData, parse_args
+from src.plugins.gokz.core.command_helper import CommandData
 from src.plugins.gokz.core.daily_map_message import daily_map_message
 from src.plugins.gokz.core.group_settings import (
     group_chat_id,
@@ -27,16 +27,12 @@ from ..presentation.progress_card import render_progress_card
 from ..presentation.server_playtime_card import render_server_playtime_card
 from ..presentation.activity_card import render_activity_card
 
-BASE = "https://api.gokz.top/v1"
-
-progress = on_command('mp', aliases={'progress', '进度'})
-ccf = on_command('ccf', aliases={'查成分'})
-activity = on_command('activity', aliases={'活跃'})
-pk = on_command('pk', aliases={'pk'})
-find = on_command('find', aliases={'查找'})
-group_rank = on_command('群排名', aliases={'group_rank'}, permission=SUPERUSER)
-daily = on_command('daily', aliases={'每日地图'})
-server = on_command('server', aliases={'s', 'servers', 'serv'})
+progress = on_command('mp')
+ccf = on_command('ccf')
+activity = on_command('activity')
+find = on_command('find')
+daily = on_command('daily')
+server = on_command('server')
 group_info = on_command('group_info')
 set_server = on_command('set_server', permission=SUPERUSER)
 
@@ -56,9 +52,12 @@ async def group_info_handle(event: Event):
 @set_server.handle()
 async def set_server_handle(event: Event, args: Message = CommandArg()):
     """Set a group's default public server group for bare /server."""
-    parsed_args = parse_args(args.extract_plain_text())
-    target = set_server_target(parsed_args.get("args", ()), group_chat_id(event))
-    if "error" in parsed_args or target is None:
+    try:
+        arguments = tuple(shlex.split(args.extract_plain_text()))
+    except ValueError:
+        arguments = ()
+    target = set_server_target(arguments, group_chat_id(event))
+    if target is None:
         return await set_server.finish(
             "用法: /set_server <服务器组>\n"
             "或: /set_server <群组 ID> <服务器组>\n"
@@ -74,11 +73,12 @@ async def set_server_handle(event: Event, args: Message = CommandArg()):
 @server.handle()
 async def server_handle(event: Event, args: Message = CommandArg()):
     """Show public GOKZ.TOP server groups and their live text status."""
-    parsed_args = parse_args(args.extract_plain_text())
-    if "error" in parsed_args:
+    try:
+        arguments = tuple(shlex.split(args.extract_plain_text()))
+    except ValueError:
         return await server.finish("用法: /server [服务器组]\n例如: /server axekz")
 
-    result = await query(server, event, "server", CommandInput(arguments=tuple(parsed_args["args"])))
+    result = await query(server, event, "server", CommandInput(arguments=arguments))
     server_data = result.data["servers"]
     group_identifier = result.data["identifier"]
     if not group_identifier:
@@ -119,16 +119,15 @@ async def daily_map(event: Event, args: Message = CommandArg()):
     if cd.error:
         return await daily.finish(cd.error)
 
-    result = await query(daily, event, "daily", command_input(cd))
+    if cd.steamid2:
+        return await daily.finish("每日地图只能为自己抽取。")
+    result = await query(daily, event, "daily", CommandInput(mode=cd.mode))
     await daily.finish(daily_map_message(result.data["assignments"], result.data["date"]))
 
 
 @find.handle()
 async def find_handle(event: Event, args: Message = CommandArg()):
-    parsed_args = parse_args(args.extract_plain_text())
-    if "error" in parsed_args:
-        return await find.finish(parsed_args["error"])
-    name = " ".join(parsed_args["args"])
+    name = args.extract_plain_text().strip()
     if name:
         result = await query(find, event, "find", CommandInput(arguments=(name,)))
         players = result.data["players"]

@@ -10,6 +10,7 @@ class RequestContext:
     account_id: str
     conversation_id: str | None = None
     permissions: frozenset[str] = frozenset()
+    member_ids: frozenset[str] | None = None
 
     @property
     def locale(self) -> str:

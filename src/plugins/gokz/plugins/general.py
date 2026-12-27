@@ -6,25 +6,22 @@ from nonebot.adapters.qq.models import MessageMarkdown
 from nonebot.params import CommandArg
 from src.plugins.gokz.core.binding_message import binding_help_message
 from src.plugins.gokz.core.keyboard import KeyboardBuilder
-from src.plugins.gokz.core.kreedz import format_kzmode
 from src.plugins.gokz.core.mode_message import mode_selection_message
 from src.plugins.gokz.core.profile import profile_markdown
-from src.plugins.gokz.core.steam_user import convert_steamid
 
 from ..application.models import CommandInput
 from ..core.command_helper import CommandData
 from ..presentation.qq_bridge import command_input, query
 from ..presentation.qq_legacy import on_command
 
-bind = on_command("bind", aliases={"绑定"})
-mode = on_command("mode", aliases={"模式"})
+bind = on_command("bind")
+mode = on_command("mode")
 test = on_command("test")
 markdown_test = on_command("markdown_test", aliases={"测试Markdown"})
-help_ = on_command('help', aliases={"帮助"})
+help_ = on_command('help')
 info = on_command("info")
-profile = on_command("profile", aliases={"资料"})
+profile = on_command("profile")
 
-GOKZ_TOP_V1 = "https://api.gokz.top/v1"
 TEST_IMAGE_URLS = (
     (
         "bkz_apricity_v3",
@@ -63,15 +60,15 @@ async def _(event: MessageEvent, args: Message = CommandArg()):
     if cd.error:
         return await info.finish(cd.error)
     
-    result = await query(info, event, "info", command_input(cd))
+    if cd.steamid2 and not cd.target_qid:
+        return await info.finish("请使用 @ 或 -q 指定用户。查询 SteamID64 请使用 /profile。")
+    result = await query(info, event, "info", CommandInput(user=cd.target_qid))
 
     content = dedent(f"""
         昵称:             {result.data["account_name"]}
-        steamID:      {convert_steamid(cd.steamid, 2)}
-        steamID32:  {convert_steamid(cd.steamid, 32)}
-        steamID64:  {convert_steamid(cd.steamid, 64)}
-        默认模式:      {format_kzmode(cd.mode, form='m').upper()}
-        QID: {cd.qid}
+        SteamID64:  {result.data["steamid"]}
+        默认模式:      {result.data["scope"]}
+        QID: {cd.target_qid or cd.qid}
     """).strip()
     # Add newline at start for group messages (bot will @ user automatically)
     if getattr(event, 'group_id', None):

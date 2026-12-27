@@ -19,13 +19,21 @@ def _markdown_text(value: object) -> str:
     return str(value).replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
 
 
+def public_social_links(links: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        link for link in links
+        if isinstance(link, dict)
+        and link.get("verified") is True
+        and link.get("show_on_site") is True
+        and isinstance(link.get("url"), str)
+        and link["url"]
+    ]
+
+
 def _bilibili_url(social_links: Iterable[dict[str, Any]]) -> str | None:
-    for link in social_links:
-        if str(link.get("platform", "")).casefold() != "bilibili":
-            continue
-        url = link.get("url")
-        if isinstance(url, str) and url:
-            return url
+    for link in public_social_links(social_links):
+        if str(link.get("platform", "")).casefold() == "bilibili":
+            return link["url"]
     return None
 
 
@@ -45,7 +53,7 @@ def _date(value: object) -> str:
 
 
 def _hours(stats: dict[str, Any] | None) -> str | None:
-    seconds = stats and stats.get("playtime", {}).get("total_seconds")
+    seconds = stats and (stats.get("playtime") or {}).get("total_seconds")
     if not isinstance(seconds, (int, float)):
         return None
     return f"{seconds / 3600:,.1f} 小时"

@@ -27,7 +27,20 @@ from nonebot.adapters.qq import Message
 from src.plugins.gokz.application import service
 
 STEAM = "76561197960278073"
-MAP = {"id": "map-1", "name": "bkz_cakewalk", "authors": ["Author"]}
+MAP = {
+    "id": "map-1",
+    "name": "bkz_cakewalk",
+    "authors": ["Author"],
+    "review_summary": {
+        "reviews_count": 1,
+        "overall_avg": 4,
+        "gameplay_count": 1,
+        "gameplay_avg": 5,
+        "visuals_count": 1,
+        "visuals_avg": 3,
+        "comments_count": 1,
+    },
+}
 PLAYER = {
     "name": "Steam Name",
     "alias": "Player Name",
@@ -217,7 +230,7 @@ async def capture(module_name, command, text):
         patch.object(service, "read", side_effect=api),
         patch.object(service, "binding", AsyncMock(return_value=STEAM)),
         patch.object(service, "preference", return_value="KZT"),
-        patch.object(service, "get_maps", AsyncMock()),
+        patch.object(service, "get_maps", AsyncMock(return_value=None)),
         patch.object(service, "resolve_map_name", return_value=(MAP["name"], [])),
         patch.object(service, "fetch_personal_best", AsyncMock(side_effect=[
             {**RECORD, "rank": 42, "total_count": 1280},
@@ -231,9 +244,9 @@ async def capture(module_name, command, text):
         })),
         patch.object(service, "fetch_personal_bans", AsyncMock(return_value=BANS)),
         patch.object(
-            service, "fetch_run_history", AsyncMock(return_value={"data": [RECORD]})
+            service, "fetch_run_history", AsyncMock(return_value={"data": [{**RECORD, "is_pb": True}]})
         ),
-        patch.object(service, "put_json", AsyncMock(return_value={})),
+        patch.object(service, "put_json", AsyncMock(return_value={"message": "Updated"})),
         patch.object(
             asyncio, "create_task", side_effect=lambda coroutine: coroutine.close()
         ),
@@ -292,10 +305,17 @@ async def main():
     missing = best_record_card(MAP["name"], {"NUB": RECORD, "PRO": None}, "KZT", world=False)
     assert "## NUB 记录" in missing and "## PRO" not in missing
     for world in (False, True):
-        empty = best_record_card(MAP["name"], {"NUB": None, "PRO": None}, "OVR", world=world)
+        empty = best_record_card(MAP["name"], {"NUB": None, "PRO": None}, "OVR", world=world, map_tier=7)
+        assert "T7" in empty
         assert "## NUB" in empty and "## PRO" not in empty
         assert ("暂无世界记录" if world else "暂无通关记录") in empty
         assert empty.count("/maptop)") == 1
+    with patch.object(service, "perfect_world", AsyncMock(return_value={
+        "pvpScore": 1525, "winRate": 0.6, "historyPwRatings": None,
+    })):
+        text = (await capture("perfectworld", "pw", ""))[0][0]["data"]["text"]
+        assert "1525" in text and "60.0%" in text and STEAM in text
+        assert "None" not in text and "总场次" not in text
     for name in values:
         assert values[name] == expected[name], (
             f"{name}: QQ payload differs from the original\n{values[name]}\n{expected[name]}"

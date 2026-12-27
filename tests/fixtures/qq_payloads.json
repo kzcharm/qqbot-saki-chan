@@ -260,7 +260,7 @@
       {
         "type": "text",
         "data": {
-          "text": "╔════════════\n║ 玩家:　　　Player Name\n║ 模式:　　　KZT\n║ 全球排名:　No.20\n║ 地区排名：cn#2\n║ 总分V1:　　12,345\n║ 总分v2:　　0\n║ Rating:　　9.50\n║ Rating.E:　0.00\n║ Rating.H:　0.00\n║ OVR WRs: 1  PRO WRS: 0\n║ T5: 0 | T6: 0 | T7: 0 | T8: 0\n║ 完成地图数: 10\n║ SteamID64: 76561197960278073\n║ 最后更新:　N/A\n╚═════════════"
+          "text": "╔════════════\n║ 玩家：Player Name\n║ SteamID64：76561197960278073\n║ 模式：KZT\n║ 全球排名：#20\n║ 地区排名：CN #2\n║ 积分：12,345\n║ Rating：9.50\n║ NUB 世界记录：1\n║ 完成地图数：10\n╚════════════"
         }
       }
     ]
@@ -270,7 +270,7 @@
       {
         "type": "text",
         "data": {
-          "text": "╔════════════\n║ 玩家:　　　Player Name\n║ SteamID64: 76561197960278073\n║ 模式:　　　KZT\n║ 全球排名:　No.20\n║ 地区排名：cn#2\n║ 总分V1:　　12,345\n║ 总分v2:　　0\n║ Rating:　　9.50\n║ Rating.E:　0.00\n║ Rating.H:　0.00\n║ OVR WRs: 1  PRO WRS: 0\n║ T5: 0 | T6: 0 | T7: 0 | T8: 0\n║ 完成地图数: 10\n║ 最后更新:　N/A\n╚═════════════"
+          "text": "╔════════════\n║ 玩家：Player Name\n║ SteamID64：76561197960278073\n║ 模式：KZT\n║ 全球排名：#20\n║ 地区排名：CN #2\n║ 积分：12,345\n║ Rating：9.50\n║ NUB 世界记录：1\n║ 完成地图数：10\n╚════════════"
         }
       }
     ]

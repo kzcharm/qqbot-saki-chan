@@ -36,9 +36,11 @@ class TestGOKZTopAPI(unittest.IsolatedAsyncioTestCase):
         for name in ("src", "src.plugins", "src.plugins.gokz", "src.plugins.gokz.api"):
             sys.modules.setdefault(name, types.ModuleType(name))
         sys.modules["src.plugins.gokz.api.helper"] = types.SimpleNamespace(fetch_json=None)
-        cls.gokz_top = load_module(
-            "src.plugins.gokz.api.gokz_top", ROOT / "src/plugins/gokz/api/gokz_top.py"
-        )
+        config = types.SimpleNamespace(GOKZ_TOP_API_URL="https://api.example.test/v1")
+        with patch.dict(sys.modules, {"src.plugins.gokz.config": config}):
+            cls.gokz_top = load_module(
+                "src.plugins.gokz.api.gokz_top", ROOT / "src/plugins/gokz/api/gokz_top.py"
+            )
 
     async def test_personal_best_uses_documented_v1_parameters(self):
         with patch.object(self.gokz_top, "fetch_json", AsyncMock(side_effect=[[RECORD], RANKS])) as fetch:
@@ -132,9 +134,10 @@ class TestGOKZTopAPI(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("headers", fetch.await_args.kwargs)
 
     async def test_invalid_history_response_raises_api_error(self):
-        with patch.object(self.gokz_top, "fetch_json", AsyncMock(return_value=None)):
-            with self.assertRaises(self.gokz_top.GOKZTopAPIError):
-                await self.gokz_top.fetch_run_history("76561198000000000", 1, "OVR", "NUB")
+        for response in (None, {"data": [None]}, {"data": [RECORD]}):
+            with patch.object(self.gokz_top, "fetch_json", AsyncMock(return_value=response)):
+                with self.assertRaises(self.gokz_top.GOKZTopAPIError):
+                    await self.gokz_top.fetch_run_history("76561198000000000", 1, "OVR", "NUB")
 
 
 if __name__ == "__main__":

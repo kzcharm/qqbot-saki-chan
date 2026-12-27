@@ -9,6 +9,8 @@ from nonebot.adapters.qq import Bot as QQBot
 from nonebot.permission import SUPERUSER, Permission
 from nonebot.rule import Rule
 
+from ..application.catalog import BY_NAME
+
 
 async def is_qq(bot: Bot) -> bool:
     return isinstance(bot, QQBot)
@@ -23,6 +25,8 @@ async def is_qq_root(bot: Bot, event: Event) -> bool:
 
 
 def on_command(command: str, *args: Any, **kwargs: Any) -> Any:
+    if command in BY_NAME:
+        kwargs["aliases"] = set(BY_NAME[command].aliases)
     if kwargs.get("permission") is SUPERUSER:
         kwargs["permission"] = Permission(is_qq_root)
     original_rule = kwargs.pop("rule", None)

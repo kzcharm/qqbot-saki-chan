@@ -1,5 +1,4 @@
-import hashlib
-import hmac
+import asyncio
 import os
 import sys
 import tempfile
@@ -9,8 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_binding_code import make_code
 TEMP = tempfile.TemporaryDirectory()
 os.environ["BOT_DATABASE_PATH"] = str(Path(TEMP.name) / "bot.sqlite3")
+os.environ["GOKZ_TOP_API_URL"] = "https://api.example.test/v1/"
 import nonebot
 
 nonebot.init(_env_file=None, driver="~httpx+~websockets", log_level="WARNING")
@@ -78,41 +80,194 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(config.description.isascii())
         self.assertEqual(_application_command_storage["bind"].options[0].name, "code")
 
-    async def test_shared_code_binds_both_platforms_independently(self):
+    async def test_group_binding_codes_are_single_use_across_platforms(self):
         secret = "integration-test-secret"
-        raw = (12345).to_bytes(4, "big") + (2000000000).to_bytes(4, "big")
-        raw += hmac.new(secret.encode(), raw, hashlib.sha256).digest()[:8]
-        number = int.from_bytes(raw, "big")
-        encoded = ""
-        alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-        while number:
-            number, n = divmod(number, 62)
-            encoded = alphabet[n] + encoded
-        code = "KZTOP" + encoded.zfill(22)
-        qqctx = RequestContext("qq", "same-id")
-        dcctx = RequestContext("discord", "same-id")
+        qq = RequestContext("qq", "same-id", "group")
+        dc = RequestContext("discord", "same-id", "guild")
+        other = RequestContext("qq", "other", "group")
+
+        async def bind(ctx, n):
+            code = make_code(12346, 2000000000 + n, secret)
+            return await service.execute(ctx, "bind", CommandInput(arguments=(code,)))
+
         with (
             patch.object(service, "QQ_BOT_SECRET", secret),
-            patch.object(
-                service, "read", AsyncMock(return_value={"name": "Test Player"})
-            ),
+            patch.object(service, "read", return_value={"name": "Test Player"}) as read,
         ):
-            for ctx in (qqctx, dcctx):
-                result = await service.execute(
-                    ctx, "bind", CommandInput(arguments=(code,))
-                )
-                self.assertTrue(result.private)
-                self.assertEqual(await service.binding(ctx), "76561197960278073")
-            service.preference(qqctx, "SKZ")
-            service.preference(dcctx, "VNL")
-            self.assertEqual(service.preference(qqctx), "SKZ")
-            self.assertEqual(service.preference(dcctx), "VNL")
+            self.assertTrue((await bind(qq, 1)).private)
+            for ctx in (qq, dc, other):
+                with self.assertRaisesRegex(UserError, "already been used"):
+                    await bind(ctx, 1)
+            read.assert_awaited_once()
+            self.assertEqual(await service.binding(qq), "76561197960278074")
+            self.assertIsNone(await service.binding(other))
+            self.assertIsNone(await service.binding(dc))
+            await bind(dc, 2)
+            service.preference(qq, "SKZ")
+            service.preference(dc, "VNL")
+            self.assertEqual(service.preference(qq), "SKZ")
+            self.assertEqual(service.preference(dc), "VNL")
             with self.assertRaises(UserError):
-                await service.execute(
-                    dcctx, "bind", CommandInput(arguments=("KZTOPinvalid",))
-                )
-        # Discord cannot change which QQ user owns this Steam account.
-        self.assertEqual(await service.binding(qqctx), await service.binding(dcctx))
+                await service.execute(dc, "bind", CommandInput(arguments=("KZTOPinvalid",)))
+            read.return_value = {}
+            with self.assertRaises(UserError):
+                await bind(other, 3)
+            read.return_value = {"name": "Test Player"}
+            await bind(other, 3)
+            self.assertIsNone(await service.binding(qq))
+            self.assertEqual(await service.binding(other), await service.binding(dc))
+            dc2 = RequestContext("discord", "new-owner")
+            await bind(dc2, 4)
+            self.assertIsNone(await service.binding(dc))
+            self.assertEqual(service.preference(dc), "VNL")
+            self.assertEqual(await service.binding(dc2), await service.binding(other))
+
+    async def test_simultaneous_binding_code_claims_have_one_winner(self):
+        barrier = asyncio.Barrier(2)
+        async def lookup(path):
+            await asyncio.wait_for(barrier.wait(), timeout=3)
+            return {"name": "Race"}
+
+        secret = "test-secret"
+        request = CommandInput(arguments=(make_code(98765, 2000000000, secret),))
+        contexts = [RequestContext("qq", qid, "group") for qid in ("a1", "a2")]
+        with patch.object(service, "QQ_BOT_SECRET", secret), patch.object(service, "read", lookup):
+            results = await asyncio.gather(
+                *(service.execute(ctx, "bind", request) for ctx in contexts), return_exceptions=True
+            )
+        self.assertEqual(sum(isinstance(r, Result) for r in results), 1)
+        self.assertEqual(sum(isinstance(r, UserError) for r in results), 1)
+        for ctx, result in zip(contexts, results):
+            self.assertEqual(bool(await service.binding(ctx)), isinstance(result, Result))
+
+    async def test_binding_claim_rolls_back_if_transfer_fails(self):
+        from sqlalchemy import event
+
+        def fail(*args):
+            raise service.SQLAlchemyError("write rejected")
+
+        secret = "db-test-secret"
+        request = CommandInput(arguments=(make_code(93456, 2000000000, secret),))
+        ctx = RequestContext("qq", "retry", "group")
+        with patch.object(service, "QQ_BOT_SECRET", secret), patch.object(
+            service, "read", return_value={"name": "Retry"}
+        ):
+            event.listen(service.User, "before_insert", fail)
+            try:
+                with self.assertRaisesRegex(UserError, "save your binding"):
+                    await service.execute(ctx, "bind", request)
+            finally:
+                event.remove(service.User, "before_insert", fail)
+            self.assertIsNone(await service.binding(ctx))
+            await service.execute(ctx, "bind", request)
+            service.engine.dispose()
+            with self.assertRaisesRegex(UserError, "already been used"):
+                await service.execute(ctx, "bind", request)
+
+    async def test_daily_uses_only_the_caller_and_one_utc_date(self):
+        from datetime import date
+
+        day = date(2026, 12, 31)
+        ctx = RequestContext("discord", "owner")
+        self.assertEqual([o.name for o in _application_command_storage["daily"].options], ["mode"])
+        with (
+            patch.object(service, "utc_today", side_effect=[day]),
+            patch.object(service, "binding", return_value="76561198000000088") as binding,
+            patch.object(service, "get_daily_maps", return_value={}) as daily,
+        ):
+            for target in (CommandInput(user="other"), CommandInput(steamid="76561198000000099")):
+                with self.assertRaises(UserError):
+                    await service.execute(ctx, "daily", target)
+            daily.assert_not_called()
+            result = await service.execute(ctx, "daily", CommandInput(mode="KZT"))
+            binding.assert_awaited_once_with(ctx, None)
+            daily.assert_awaited_once_with("discord:owner", "76561198000000088", "KZT", assignment_date=day)
+            self.assertEqual(result.data["date"], day)
+            self.assertEqual(result.description, str(day))
+
+    async def test_info_uses_the_mentioned_account_and_its_saved_mode(self):
+        from nonebot.adapters.qq import Message, MessageSegment
+        from src.plugins.gokz.core.command_helper import CommandData
+
+        with service.Session(service.engine) as session:
+            session.add(service.User(qid="caller", name="Caller", steamid="76561198000000082", mode="KZT"))
+            session.add(service.User(qid="target", name="Target", steamid="76561198000000083", mode="VNL"))
+            session.add(service.PlatformPreference(account_key="discord:target", steamid="76561198000000083", mode="SKZ"))
+            session.commit()
+        mention = Message(MessageSegment.mention_user("target"))
+        event = SimpleNamespace(get_user_id=lambda: "caller", get_message=lambda: mention)
+        for args in (mention, Message("-q target")):
+            cd = CommandData(event, args)
+            self.assertEqual((cd.target_qid, cd.steamid), ("target", "76561198000000083"))
+        for platform, mode in (("qq", "VNL"), ("discord", "SKZ")):
+            ctx = RequestContext(platform, "caller")
+            result = await service.execute(ctx, "info", CommandInput(user="target", mode="KZT"))
+            self.assertEqual(result.data["scope"], mode)
+            self.assertEqual(result.data["steamid"], "76561198000000083")
+            if platform == "qq":
+                self.assertEqual(result.data["account_name"], "Target")
+            with self.assertRaises(UserError):
+                await service.execute(ctx, "info", CommandInput(steamid="76561198000000083"))
+
+    async def test_group_rank_filters_before_ranking_and_limits_after_sorting(self):
+        from src.plugins.gokz.plugins.unified import execute_command
+
+        with service.Session(service.engine) as session:
+            for i in range(22):
+                session.add(service.User(
+                    qid=f"rank{i}", name=f"Member-{i}", steamid=str(76561198000001000 + i)
+                ))
+            session.commit()
+        ctx = RequestContext("qq", "root", "here", frozenset({"root"}))
+        members = [SimpleNamespace(member_openid=f"rank{i}", bot=i == 21) for i in range(22)]
+        bot = SimpleNamespace(get_group_members=AsyncMock(side_effect=[
+            SimpleNamespace(members=members[:10], next_cursor="next"),
+            SimpleNamespace(members=members[10:], next_cursor=None),
+        ]))
+        async def leaderboard(path, **params):
+            return {"rank": 21 - int(path[-2:])}
+
+        with patch.object(service, "read", side_effect=leaderboard) as read:
+            result = await execute_command(bot, ctx, "group_rank", CommandInput())
+            self.assertEqual(bot.get_group_members.await_count, 2)
+            self.assertEqual(read.await_count, 21)
+            self.assertEqual(len(result.description.splitlines()), 20)
+            self.assertEqual(result.description.splitlines()[0], "Member-20: 1")
+            self.assertNotIn("Member-0:", result.description)
+            self.assertNotIn("Member-21:", result.description)
+            read.reset_mock()
+            bot.get_group_members.side_effect = PermissionError()
+            with self.assertRaisesRegex(UserError, "member list"):
+                await execute_command(bot, ctx, "group_rank", CommandInput())
+            with self.assertRaises(UserError):
+                await execute_command(bot, RequestContext("qq", "user", "here"), "group_rank", CommandInput())
+            read.assert_not_called()
+
+    async def test_discord_group_rank_filters_by_guild(self):
+        from src.plugins.gokz.plugins.unified import execute_command
+
+        with service.Session(service.engine) as session:
+            for i in (123, 456):
+                session.add(service.PlatformPreference(
+                    account_key=f"discord:{i}", steamid=str(76561198000000000 + i)
+                ))
+            session.commit()
+        ctx = RequestContext("discord", "root", "1234", frozenset({"root"}))
+        member = SimpleNamespace(user=SimpleNamespace(id=123, bot=False))
+        bot = SimpleNamespace(list_guild_members=AsyncMock(return_value=[member]))
+        with patch.object(service, "read", return_value={"rank": 2}) as read:
+            await execute_command(bot, ctx, "group_rank", CommandInput())
+            read.assert_awaited_once_with("/leaderboards/players/76561198000000123", scope="OVR")
+
+    async def test_server_lookup_searches_past_the_first_page(self):
+        ctx = RequestContext("qq", "caller", "group")
+        with patch.object(service, "read", side_effect=[
+            {"count": 201, "data": [{}] * 200},
+            {"count": 201, "data": [{"group": {"custom_id": "last", "name": "Last"}}]},
+        ]) as read:
+            result = await service.execute(ctx, "server", CommandInput(arguments=("last",)))
+            self.assertEqual(result.data["slug"], "last")
+            read.assert_awaited_with("/servers", offset=200, limit=200)
 
     async def test_pb_uses_same_feature_for_both_platforms(self):
         request = CommandInput(
@@ -125,7 +280,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             "player_name": "A Player",
         }
         with (
-            patch.object(service, "get_maps", AsyncMock()),
+            patch.object(service, "get_maps", AsyncMock(return_value=None)),
             patch.object(
                 service,
                 "read",
@@ -140,6 +295,98 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("1:01.250", result.fields[0][1])
                 self.assertEqual(result.title, "bkz_cakewalk")
             self.assertEqual(fetch.await_count, 4)
+
+    def test_api_clients_share_the_configured_origin(self):
+        from src.plugins.gokz.api import gokz_top
+        from src.plugins.gokz.core import daily_map, pr_compliment
+
+        for origin in (service.BASE, gokz_top.BASE_URL, daily_map.GOKZ_TOP_V1, pr_compliment.GOKZ_TOP_V1):
+            self.assertEqual(origin, "https://api.example.test/v1")
+
+    async def test_map_names_and_tiers_are_scoped_to_one_query(self):
+        ctx = RequestContext("qq", "a")
+        catalogs = {
+            "KZT": [{"name": "kz_isolated", "tier": 2}],
+            "VNL": [{"name": "kz_isolated", "tier": 7}],
+            "SKZ": [],
+        }
+        with patch.object(service, "get_maps", side_effect=catalogs.get):
+            for scope in ("KZT", "VNL", "KZT"):
+                request = CommandInput(mode=scope, arguments=("isolated",))
+                self.assertEqual(
+                    await service.map_result(ctx, "wr", request),
+                    ("kz_isolated", catalogs[scope][0]["tier"]),
+                )
+            with self.assertRaises(UserError):
+                await service.map_result(ctx, "wr", CommandInput(mode="SKZ", arguments=("isolated",)))
+        self.assertNotIn("kz_isolated", service.MAP_TIERS)
+
+    async def test_failed_rank_refresh_cannot_look_successful(self):
+        with patch.object(service, "put_json", new_callable=AsyncMock) as put, patch.object(
+            service, "read", new_callable=AsyncMock
+        ) as read:
+            for response in (None, {}, {"detail": "Refresh unavailable"}):
+                put.return_value = response
+                with self.assertRaisesRegex(UserError, "refresh"):
+                    await service.execute(
+                        RequestContext("discord", "actor"), "rank",
+                        CommandInput(steamid="76561197960278073", update=True),
+                    )
+            read.assert_not_awaited()
+
+    async def test_pk_rejects_bad_ids_and_uses_real_rating_dimensions(self):
+        ctx = RequestContext("qq", "a")
+        with patch.object(service, "binding", AsyncMock(return_value="76561197960278073")), patch.object(
+            service, "read", AsyncMock(side_effect=[
+                {"rating_easy": 0, "rating_hard": None}, {"rating_easy": 3, "rating_hard": 2}
+            ])
+        ) as read:
+            with self.assertRaises(UserError):
+                await service.execute(ctx, "pk", CommandInput(arguments=("invalid",)))
+            read.assert_not_awaited()
+            result = await service.execute(ctx, "pk", CommandInput(arguments=("76561197960278074",)))
+        self.assertIn(("简单图评分", "0 / 3"), result.fields)
+        self.assertIn(("困难图评分", "— / 2"), result.fields)
+
+    async def test_perfect_world_reports_network_and_payload_failures(self):
+        import httpx
+
+        http_request = httpx.Request("POST", "https://example.test")
+        with patch.object(httpx.AsyncClient, "post", new_callable=AsyncMock) as post:
+            post.side_effect = httpx.ReadTimeout("timeout")
+            with self.assertRaisesRegex(UserError, "Perfect World"):
+                await service.perfect_world("76561197960278073", "S20")
+            post.side_effect = None
+            for response in (
+                httpx.Response(502, request=http_request),
+                httpx.Response(200, request=http_request, text="bad json"),
+                *(httpx.Response(200, request=http_request, json=body) for body in (
+                    [], {"data": {}}, {"data": {"pvpScore": "1000"}},
+                    {"data": {"pvpScore": 1200, "historyPwRatings": [None]}},
+                    {"data": {"pvpScore": 1200, "winRate": "unknown"}},
+                )),
+            ):
+                post.return_value = response
+                with self.assertRaisesRegex(UserError, "Perfect World"):
+                    await service.perfect_world("76561197960278073", "S20")
+
+    def test_discord_records_keep_distinct_points_and_rankings(self):
+        ctx = RequestContext("discord", "123")
+        record = {"time": 15, "points": 900, "rank": 4, "total_count": 50}
+        result = service.record_result(ctx, "kz_test", [("NUB", record)], "OVR")
+        fields = {f.name: f.value for f in discord.render(result, "123")["embeds"][0].fields}
+        self.assertEqual(fields["Points"], "900")
+        self.assertEqual(fields["Rank"], "#4 / 50")
+        self.assertNotIn("Rating", fields)
+        recent = {**record, "rating": 9.5, "rankings": {
+            "NUB": record, "PRO": {"rank": 2, "points": 950},
+        }}
+        result = service.record_result(ctx, "kz_test", [("PR", recent)], "OVR")
+        fields = {f.name: f.value for f in discord.render(result, "123")["embeds"][0].fields}
+        self.assertEqual(fields["NUB Rank"], "#4 / 50")
+        self.assertEqual(fields["PRO Rank"], "#2")
+        self.assertEqual(fields["PRO Points"], "950")
+        self.assertEqual(fields["Rating"], "9.5")
 
     async def test_help_is_english_and_controls_are_author_bound(self):
         result = await service.execute(
@@ -166,11 +413,19 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                         {
                             "platform": "youtube",
                             "verified": True,
+                            "show_on_site": True,
                             "url": "https://youtube.com/@test",
-                        }
+                        },
+                        {"platform": "Bilibili", "verified": True, "show_on_site": False,
+                         "url": "https://space.bilibili.com/hidden"},
+                        {"platform": "Bilibili", "verified": False, "show_on_site": True,
+                         "url": "https://space.bilibili.com/unverified"},
                     ]
                 },
-                f"/players/{steam}/stats": {},
+                f"/players/{steam}/stats": {
+                    "playtime": {"total_seconds": 7200},
+                    "most_played_server": {"all_time": {"total_seconds": 1800}},
+                },
                 f"/leaderboards/players/{steam}": {"rank": 3, "rating": 100},
             }
             if path not in routes:
@@ -180,10 +435,15 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             return routes[path]
 
         with patch.object(service, "read", side_effect=api):
-            result = await service.execute(
-                RequestContext("discord", "a"), "profile", CommandInput(steamid=steam)
-            )
-        self.assertIn(("youtube", "https://youtube.com/@test"), result.links)
+            for platform in ("qq", "discord"):
+                result = await service.execute(
+                    RequestContext(platform, "a"), "profile", CommandInput(steamid=steam)
+                )
+                self.assertIn(("youtube", "https://youtube.com/@test"), result.links)
+                self.assertEqual(len(result.data["links"]), 1)
+                self.assertNotIn("bilibili", str(result.links))
+        embed = discord.render(result, "a")["embeds"][0]
+        self.assertEqual(next(f.value for f in embed.fields if f.name == "Playtime"), "2.0 hours")
         self.assertEqual(result.title, "Test Player")
 
     async def test_profile_survives_optional_section_failure(self):
@@ -568,6 +828,51 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(execute.await_args.args[2].arguments, arguments)
                     send.assert_awaited_once()
 
+    async def test_group_binding_replay_and_catalog_aliases_through_qq(self):
+        from nonebot.adapters.qq import Bot
+        from nonebot.adapters.qq.config import BotInfo
+        from nonebot.adapters.qq.event import GroupMessageCreateEvent
+        from src.qq_adapter import QQAdapter
+
+        if QQAdapter.get_name() not in nonebot.get_adapters():
+            nonebot.get_driver().register_adapter(QQAdapter)
+        bot = Bot(nonebot.get_adapter(QQAdapter), "123", BotInfo(id="123", secret="fake"))
+
+        async def send_command(qid, message_id, text):
+            event = GroupMessageCreateEvent.model_validate({
+                "id": message_id, "content": text,
+                "timestamp": "2026-10-30T10:00:00Z",
+                "group_id": "binding-group", "group_openid": "binding-group",
+                "author": {"id": qid, "member_openid": qid, "member_role": "member", "bot": False},
+            })
+            with patch.object(Bot, "send", AsyncMock()) as send:
+                await bot.handle_event(event)
+                send.assert_awaited_once()
+                args, kwargs = send.await_args
+                return str(args[1] if len(args) > 1 else kwargs["message"])
+
+        secret = "group-test-secret"
+        code = make_code(91234, 2000000000, secret)
+        with patch.object(service, "QQ_BOT_SECRET", secret), patch.object(
+            service, "read", return_value={"name": "First"}
+        ):
+            self.assertIn("绑定成功", await send_command("first", "bind-1", f"/绑定 {code}"))
+            self.assertIn("已使用", await send_command("second", "bind-2", f"/bind {code}"))
+            self.assertIsNone(await service.binding(RequestContext("qq", "second")))
+        for qid, text, name in (
+            ("second", "/API", "api"),
+            ("first", "/排行", "rank"),
+            ("first", "/mapprogress kz_test", "mp"),
+            ("second", "/wr kz_test", "wr"),
+            ("first", "/群排名", "group_rank"),
+        ):
+            with self.subTest(text=text), patch.object(
+                service, "execute", side_effect=UserError("Test", "测试")
+            ) as execute:
+                await send_command(qid, "alias-" + name, text)
+                execute.assert_awaited_once()
+                self.assertEqual(execute.await_args.args[1], name)
+
     async def test_only_qq_bot_superusers_can_toggle_the_current_groups_voice(self):
         from nonebot.adapters.qq import Bot
         from nonebot.adapters.qq.config import BotInfo
@@ -727,6 +1032,9 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             if path == "/maps":
                 return [{"id": "map-id", "name": "bkz_cakewalk"}]
             if path == "/maps/reviews":
+                self.assertEqual(kwargs, {
+                    "map_id": "map-id", "steamid64": steam, "source": "website", "limit": 1
+                })
                 return {
                     "data": [
                         {
@@ -741,7 +1049,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError(path)
 
         with (
-            patch.object(service, "get_maps", AsyncMock()),
+            patch.object(service, "get_maps", AsyncMock(return_value=None)),
             patch.object(
                 service, "resolve_map_name", return_value=("bkz_cakewalk", [])
             ),
@@ -770,11 +1078,10 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                         "a multiword comment -m literal",
                     )
                     self.assertTrue(result.data["saved"])
-                    if name == "comment":
-                        self.assertEqual(payload["content"]["overall"], 4)
-                        self.assertEqual(
-                            payload["content"]["comment"]["language"], "en"
-                        )
+                    self.assertEqual(payload["content"]["overall"], 4 if name == "comment" else 5)
+                    self.assertEqual(payload["content"]["visuals"], 3)
+                    # Authoring accepts text only. The site owns language and translation.
+                    self.assertEqual(set(payload["content"]["comment"]), {"text"})
                 count = write.await_count
                 for request in (
                     CommandInput(arguments=("cakewalk",), overall=6),
@@ -931,13 +1238,18 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 await progress_card.render_progress_card(data)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
-    async def test_progress_calculations_are_shared_and_split_teleported_runs(self):
+    async def test_progress_uses_api_pb_flags_and_keeps_zero_tp_nub_runs(self):
         records = [
-            {"time": t, "teleports": tp, "created_on": str(i)}
-            for i, (t, tp) in enumerate([(20, 1), (21, 1), (15, 1), (10, 0)])
+            {"time": t, "teleports": tp, "created_on": str(i), "is_pb": pb}
+            for i, (t, tp, pb) in enumerate([
+                (20, 1, True), (19.9999, 1, False), (15, 1, True), (10, 0, True),
+            ])
         ]
+        async def history(steamid, map_id, scope, kind):
+            return {"data": records if kind == "NUB" else records[-1:]}
+
         with (
-            patch.object(service, "get_maps", AsyncMock()),
+            patch.object(service, "get_maps", AsyncMock(return_value=None)),
             patch.object(
                 service, "resolve_map_name", return_value=("bkz_cakewalk", [])
             ),
@@ -947,7 +1259,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 AsyncMock(return_value=[{"id": "map", "name": "bkz_cakewalk"}]),
             ),
             patch.object(
-                service, "fetch_run_history", AsyncMock(return_value={"data": records})
+                service, "fetch_run_history", side_effect=history
             ),
         ):
             results = [
@@ -960,9 +1272,9 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             ]
             self.assertEqual(results[0].data, results[1].data)
             self.assertEqual(
-                [r["time"] for r, _ in results[0].data["progress"]["NUB"]], [15, 20]
+                [r["time"] for r, _ in results[0].data["progress"]["NUB"]], [10, 15, 20]
             )
-            self.assertEqual(results[0].data["progress"]["NUB"][0][1], 1)
+            self.assertEqual(results[0].data["progress"]["NUB"][1][1], 1)
             self.assertEqual(
                 [r["time"] for r, _ in results[0].data["progress"]["PRO"]], [10]
             )

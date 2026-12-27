@@ -33,7 +33,8 @@ class TestBindingMessage(unittest.TestCase):
         content = message[0].data["markdown"].content
         self.assertIn(self.binding_message.BINDING_CODE_URL, content)
         self.assertIn("/bind KZTOP...", content)
-        self.assertIn("5 分钟", content)
+        self.assertIn("只能使用一次", content)
+        self.assertIn("群聊", content)
         self.assertIn("区分大小写", content)
 
         buttons = message[1].data["keyboard"].content.rows[0].buttons

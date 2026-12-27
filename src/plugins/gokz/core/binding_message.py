@@ -18,7 +18,8 @@ def binding_help_message() -> Message:
         2. 在页面中点击“生成绑定码”。
         3. 复制绑定码并发送：`/bind KZTOP...`
 
-        > 绑定码区分大小写，有效期为 5 分钟；过期或绑定失败时请重新生成。
+        > 绑定码区分大小写，过期时间以网页显示为准。每个绑定码在 QQ 和 Discord 之间只能使用一次。
+        > 可以在群聊中绑定，建议私聊发送，避免被他人抢先使用。
     """).strip()
     keyboard = KeyboardBuilder.keyboard([
         KeyboardBuilder.button(

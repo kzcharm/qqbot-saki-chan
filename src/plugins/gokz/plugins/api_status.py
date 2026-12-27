@@ -4,7 +4,7 @@ from ..application.models import CommandInput
 from ..presentation.qq_bridge import query
 from ..presentation.qq_legacy import on_command
 
-api_status = on_command("api", aliases={"API"})
+api_status = on_command("api")
 
 
 @api_status.handle()

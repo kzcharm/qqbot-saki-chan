@@ -26,6 +26,9 @@ def load_daily_map_module():
     helper = types.ModuleType("src.plugins.gokz.api.helper")
     helper.fetch_json = None
     sys.modules[helper.__name__] = helper
+    config = types.ModuleType("src.plugins.gokz.config")
+    config.GOKZ_TOP_API_URL = "https://api.example.test/v1"
+    sys.modules[config.__name__] = config
     db = types.ModuleType("src.plugins.gokz.db.db")
     db.engine = object()
     sys.modules[db.__name__] = db

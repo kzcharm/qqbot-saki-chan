@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import CheckConstraint, UniqueConstraint
 from sqlmodel import Field, SQLModel, Column, DateTime, func
 
 
@@ -8,8 +8,24 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+STEAMID64_CHECK = (
+    "length(steamid) = 17 AND steamid NOT GLOB '*[^0-9]*' "
+    "AND steamid BETWEEN '76561197960265729' AND '76561202255233023'"
+)
+
+
+class BindingCodeRedemption(SQLModel, table=True):
+    __tablename__ = "bot_binding_code_redemption"
+    digest: str = Field(primary_key=True, max_length=64)
+    expires_at: int
+
+
 class User(SQLModel, table=True):
     __tablename__ = 'qqbot_users'
+    __table_args__ = (
+        CheckConstraint(STEAMID64_CHECK, name="ck_qq_steamid64"),
+        UniqueConstraint("steamid", name="uq_qq_steamid64"),
+    )
     qid: str = Field(nullable=False, primary_key=True)
     name: str
     steamid: str = Field(nullable=False)
@@ -98,6 +114,10 @@ class DailyMapCache(SQLModel, table=True):
 
 class PlatformPreference(SQLModel, table=True):
     __tablename__ = "bot_platform_preferences"
+    __table_args__ = (
+        CheckConstraint(STEAMID64_CHECK, name="ck_discord_steamid64"),
+        UniqueConstraint("steamid", name="uq_discord_steamid64"),
+    )
     account_key: str = Field(primary_key=True, max_length=128)
     steamid: str | None = Field(default=None, max_length=32)
     mode: str = Field(default="OVR", max_length=10)

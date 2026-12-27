@@ -127,8 +127,8 @@ class TestAPIStatusCommand(unittest.IsolatedAsyncioTestCase):
                 ROOT / "src/plugins/gokz/plugins/api_status.py",
             )
 
-    async def test_aliases_and_fresh_private_checks(self):
-        self.register.assert_called_once_with("api", aliases={"API"})
+    async def test_registration_and_fresh_private_checks(self):
+        self.register.assert_called_once_with("api")
         self.check.return_value = global_status.GlobalAPIStatus(True, 382)
         await self.command._(types.SimpleNamespace())
         self.matcher.finish.assert_awaited_once_with(

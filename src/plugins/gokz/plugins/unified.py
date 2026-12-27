@@ -1,6 +1,7 @@
 """Transport entrypoints for the shared GOKZ application."""
 
 import json
+from dataclasses import replace
 
 from arclet.alconna import Arparma
 from healthcheck import HEALTH_PATH
@@ -79,7 +80,11 @@ class GokzSlashExtension(DiscordSlashExtension):
                     required=False,
                 )
             )
-        if self.spec.name not in {
+        if self.spec.name == "daily":
+            options.append(StringOption(name="mode", description="OVR, KZT, SKZ, or VNL", required=False))
+        elif self.spec.name == "info":
+            options.append(UserOption(name="user", description="Look up a linked Discord user", required=False))
+        elif self.spec.name not in {
             "help",
             "bind",
             "api",
@@ -97,7 +102,7 @@ class GokzSlashExtension(DiscordSlashExtension):
                         name="mode", description="OVR, KZT, SKZ, or VNL", required=False
                     ),
                     StringOption(
-                        name="steamid", description="Look up a Steam ID", required=False
+                        name="steamid", description="Look up a SteamID64", required=False
                     ),
                     UserOption(
                         name="user",
@@ -143,13 +148,47 @@ def context(bot: Bot, event: Event) -> RequestContext:
     )
 
 
+async def group_members(bot: Bot, ctx: RequestContext) -> frozenset[str]:
+    members = set()
+    cursors = set()
+    cursor = None
+    try:
+        while True:
+            if ctx.platform == "qq":
+                page = await bot.get_group_members(group_openid=ctx.conversation_id, cursor=cursor)
+                members.update(m.member_openid for m in page.members if not m.bot)
+                cursor = page.next_cursor
+            else:
+                page = await bot.list_guild_members(
+                    guild_id=ctx.conversation_id, limit=1000, after=cursor
+                )
+                members.update(str(m.user.id) for m in page if m.user and not m.user.bot)
+                cursor = page[-1].user.id if len(page) == 1000 else None
+            if not cursor:
+                return frozenset(members)
+            if cursor in cursors:
+                raise ValueError("Repeated membership cursor")
+            cursors.add(cursor)
+    except Exception as exc:
+        raise UserError(
+            "Could not read the member list. Check the bot's permissions.",
+            "无法获取群成员列表，请检查机器人的权限。",
+        ) from exc
+
+
+async def execute_command(bot: Bot, ctx: RequestContext, name: str, request: CommandInput) -> Result:
+    if name == "group_rank" and ctx.is_admin and ctx.conversation_id:
+        ctx = replace(ctx, member_ids=await group_members(bot, ctx))
+    return await service.execute(ctx, name, request)
+
+
 async def dispatch(
     bot: Bot, event: Event, name: str, request: CommandInput
 ) -> None:
     ctx = context(bot, event)
     if ctx.platform == "qq":
         try:
-            result = await service.execute(ctx, name, request)
+            result = await execute_command(bot, ctx, name, request)
         except UserError as exc:
             result = Result("提示", exc.zh, tone=exc.tone)
         await bot.send(event, qq.render(result, ctx.account_id))
@@ -177,11 +216,12 @@ async def dispatch(
                 Result("Account connection", exc.en, private=True, tone=exc.tone),
             )
             return
+    # Discord fixes visibility at acknowledgement, before review moderation runs.
     await discord.defer(
-        bot, event, private=name in {"bind", "set_server", "group_rank"}
+        bot, event, private=name in {"bind", "set_server", "group_rank", "rate", "comment"}
     )
     try:
-        result = await service.execute(ctx, name, request)
+        result = await execute_command(bot, ctx, name, request)
     except UserError as exc:
         result = Result(
             "Error" if exc.tone == "error" else "Warning",
@@ -226,6 +266,8 @@ def register(spec: CommandSpec) -> None:
             if ctx.platform == "discord":
                 await discord.defer(bot, event, private=True)
                 await discord.deliver(bot, event, result)
+            else:
+                await bot.send(event, qq.render(result, ctx.account_id))
             return
         if isinstance(event, ApplicationCommandInteractionEvent):
             request = discord_request(spec, event.data.options)

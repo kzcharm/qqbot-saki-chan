@@ -22,6 +22,7 @@ from src.plugins.gokz.config import (
     DEEPSEEK_MODEL,
     FISH_AUDIO_API_KEY,
     FISH_AUDIO_REFERENCE_ID,
+    GOKZ_TOP_API_URL as GOKZ_TOP_V1,
 )
 from src.plugins.gokz.core.formatter import format_gruntime
 from src.plugins.gokz.core.group_settings import group_chat_id
@@ -29,7 +30,6 @@ from src.plugins.gokz.db.db import engine
 from src.plugins.gokz.db.models import ComplimentedNativeRun, ComplimentedRun, GroupComplimentSetting
 
 
-GOKZ_TOP_V1 = "https://api.gokz.top/v1"
 FISH_TTS_URL = "https://api.fish.audio/v1/tts"
 MAX_SPEECH_LENGTH = 120
 MAX_GENERATION_ATTEMPTS = 4

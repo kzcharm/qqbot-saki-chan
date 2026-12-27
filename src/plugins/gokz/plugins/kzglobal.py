@@ -1,5 +1,4 @@
 import asyncio
-import math
 import re
 from html import escape
 from datetime import datetime
@@ -40,22 +39,21 @@ from ..presentation.qq_bridge import command_input, query
 from ..presentation.qq_legacy import on_command
 from ..presentation.record_images import IMAGE_BASE, verified_card
 
-pb = on_command('pb', aliases={'personal-best'})
+pb = on_command('pb')
 pr = on_command('pr')
 compliment = on_command('compliment', permission=SUPERUSER)
-kz = on_command('kz', aliases={'kzgo'})
+kz = on_command('kz')
 wr = on_command('wr')
 ban_ = on_command('ban')
 rank = on_command('rank')
-review = on_command('review', aliases={'评价', '评论'})
-rate = on_command('rate', aliases={'评分', '评价地图'})
-comment = on_command('comment', aliases={'地图评论'})
+review = on_command('review')
+rate = on_command('rate')
+comment = on_command('comment')
 
 private_map_names: dict[int, str] = {}  # For private messages
 group_map_names: dict[int, str] = {}  # For group messages
 
 DEFAULT_MAP = 'bkz_cakewalk'
-GOKZ_TOP_V1 = "https://api.gokz.top/v1"
 GOKZ_TOP_UNAVAILABLE = "GOKZ.TOP API服务暂时不可用，请稍后再试。"
 
 
@@ -227,10 +225,13 @@ def record_footer(record: dict) -> str:
     )))
 
 
-def best_record_card(map_name: str, records: dict, scope: str, *, world: bool, target_player: dict | None = None) -> str:
+def best_record_card(
+    map_name: str, records: dict, scope: str, *, world: bool,
+    target_player: dict | None = None, map_tier: int | None = None,
+) -> str:
     nub, pro = records["NUB"], records["PRO"]
     first = nub or pro or {}
-    tier = gokz_record_tier({**first, "map_name": map_name})
+    tier = first.get("map_tier") or map_tier or gokz_record_tier({"map_name": map_name})
     linked_map = map_link(map_name, tier)
     if world:
         title = f"世界记录 {linked_map}"
@@ -273,25 +274,6 @@ def best_record_card(map_name: str, records: dict, scope: str, *, world: bool, t
             lines.append(footer)
         blocks.append(bullet_list(lines))
     return "\n\n".join(blocks)
-
-
-def normalize_leaderboard_rank(data: dict) -> dict:
-    """Adapt the documented v1 rank response to the existing command formatter."""
-    player = data.get("player", {})
-    return {
-        **data,
-        "steamid64": player.get("steamid64"),
-        "mode": data.get("scope"),
-        "region_code": data.get("region"),
-        "regional_rank": data.get("rank_regional"),
-        "rating": data.get("rating") or 0,
-        "maps_easy_rating": data.get("rating_easy") or 0,
-        "maps_hard_rating": data.get("rating_hard") or 0,
-        "overall_wrs": data.get("wrs_nub") or 0,
-        "pro_wrs": data.get("wrs_pro") or 0,
-        "map_finished": data.get("unique_map_finishes") or 0,
-        "last_updated": "N/A",
-    }
 
 
 def gokz_record_mode_label(record: dict, query_scope: str) -> str:
@@ -382,7 +364,7 @@ async def _(event: Event, args: Message = CommandArg()):
 
 @wr.handle()
 async def _(event: Event, args: Message = CommandArg()):
-    cd = CommandData(event, args)
+    cd = CommandData(event, args, require_binding=False)
     if cd.error:
         return await wr.finish(cd.error)
 
@@ -392,7 +374,8 @@ async def _(event: Event, args: Message = CommandArg()):
 
     result = await query(wr, event, "wr", command_input(cd), target=cd.steamid if cd.steamid2 else None)
     map_name = result.data["map_name"]
-    content = best_record_card(map_name, result.data["records"], cd.mode, world=True)
+    content = best_record_card(map_name, result.data["records"], cd.mode, world=True,
+                               map_tier=result.data.get("map_tier"))
     await wr.send(MessageSegment.markdown(MessageMarkdown(content=await verified_card(content))) + pb_action_keyboard(
         event, cd, map_name, include_other_modes=False,
     ))
@@ -467,13 +450,14 @@ async def map_pb(bot: Bot, event: Event, args: Message = CommandArg()):
         return await pb.finish(cd.error)
 
     if not cd.args:
-        return await wr.finish("🗺地图名都不给我怎么帮你查PB (￣^￣) ")
+        return await pb.finish("🗺地图名都不给我怎么帮你查PB (￣^￣) ")
 
 
     result = await query(pb, event, "pb", command_input(cd), target=cd.steamid if cd.steamid2 else None)
     map_name = result.data["map_name"]
     content = best_record_card(map_name, result.data["records"], cd.mode, world=False,
-                               target_player=result.data.get("target_player"))
+                               target_player=result.data.get("target_player"),
+                               map_tier=result.data.get("map_tier"))
     await bot.send(event, MessageSegment.markdown(MessageMarkdown(content=await verified_card(content))) + pb_action_keyboard(
         event, cd, map_name, include_other_modes=False,
     ))
@@ -485,168 +469,33 @@ async def handle_rank(bot: Bot, event: Event, args: Message = CommandArg()):
     if cd.error:
         return await rank.finish(cd.error)
 
-
     result = await query(rank, event, "rank", command_input(cd))
     player_data = result.data["player"]
-    player_name = player_data.get("alias") or player_data.get("name", "N/A")
-    rank_data = normalize_leaderboard_rank(result.data["rank"])
-    if cd.update:
-        # Format response with update information
-        differ = rank_data.get('differ', {})
-        
-        content = dedent(f"""
-            ╔════════════
-            ║ 玩家:　　　{player_name}
-            ║ SteamID64: {rank_data.get('steamid64', 'N/A')}
-            ║ 模式:　　　{rank_data.get('mode', 'N/A')}
-        """).strip()
-        
-        # Add rank if available (just below mode)
-        if rank_data.get('rank'):
-            rank_value = rank_data.get('rank')
-            rank_change = differ.get('rank', 0)
-            if rank_change != 0:
-                sign = '+' if rank_change > 0 else ''
-                content += f"\n║ 全球排名:　No.{rank_value}({sign}{rank_change})"
-            else:
-                content += f"\n║ 全球排名:　No.{rank_value}"
-        
-        # Add regional rank if available (just below mode)
-        if rank_data.get('region_code') and rank_data.get('regional_rank') is not None:
-            region_code = rank_data.get('region_code', '')
-            regional_rank = rank_data.get('regional_rank')
-            rank_change = differ.get('regional_rank', 0)
-            if rank_change != 0:
-                sign = '+' if rank_change > 0 else ''
-                content += f"\n║ 地区排名：{region_code}#{regional_rank}({sign}{rank_change})"
-            else:
-                content += f"\n║ 地区排名：{region_code}#{regional_rank}"
-        
-        # Format values with inline changes
-        points = rank_data.get('points', 0)
-        points_change = differ.get('points', 0)
-        points_str = f"{points:,}"
-        if points_change != 0:
-            sign = '+' if points_change > 0 else ''
-            points_str += f"({sign}{points_change:,})"
-        
-        total_points_v2 = rank_data.get('total_points_v2', 0)
-        total_points_v2_change = differ.get('total_points_v2', 0)
-        total_points_v2_str = f"{total_points_v2:,}"
-        if total_points_v2_change != 0:
-            sign = '+' if total_points_v2_change > 0 else ''
-            total_points_v2_str += f"({sign}{total_points_v2_change:,})"
-        
-        # Format ratings with 4 decimal places (floored) for changes
-        rating = rank_data.get('rating', 0)
-        rating_change = differ.get('rating', 0)
-        rating_str = f"{rating:.2f}"
-        if rating_change != 0:
-            sign = '+' if rating_change > 0 else ''
-            # Floor the change value to 4 decimal places
-            floored_change = math.floor(abs(rating_change) * 10000) / 10000
-            rating_str += f"({sign}{floored_change:.4f})"
-        
-        maps_easy_rating = rank_data.get('maps_easy_rating', 0)
-        maps_easy_rating_change = differ.get('maps_easy_rating', 0)
-        maps_easy_rating_str = f"{maps_easy_rating:.2f}"
-        if maps_easy_rating_change != 0:
-            sign = '+' if maps_easy_rating_change > 0 else ''
-            floored_change = math.floor(abs(maps_easy_rating_change) * 10000) / 10000
-            maps_easy_rating_str += f"({sign}{floored_change:.4f})"
-        
-        maps_hard_rating = rank_data.get('maps_hard_rating', 0)
-        maps_hard_rating_change = differ.get('maps_hard_rating', 0)
-        maps_hard_rating_str = f"{maps_hard_rating:.2f}"
-        if maps_hard_rating_change != 0:
-            sign = '+' if maps_hard_rating_change > 0 else ''
-            floored_change = math.floor(abs(maps_hard_rating_change) * 10000) / 10000
-            maps_hard_rating_str += f"({sign}{floored_change:.4f})"
-        
-        overall_wrs = rank_data.get('overall_wrs', 0)
-        overall_wrs_change = differ.get('overall_wrs', 0)
-        overall_wrs_str = str(overall_wrs)
-        if overall_wrs_change != 0:
-            sign = '+' if overall_wrs_change > 0 else ''
-            overall_wrs_str += f"({sign}{overall_wrs_change})"
-        
-        pro_wrs = rank_data.get('pro_wrs', 0)
-        pro_wrs_change = differ.get('pro_wrs', 0)
-        pro_wrs_str = str(pro_wrs)
-        if pro_wrs_change != 0:
-            sign = '+' if pro_wrs_change > 0 else ''
-            pro_wrs_str += f"({sign}{pro_wrs_change})"
-        
-        map_finished = rank_data.get('map_finished', 0)
-        map_finished_change = differ.get('map_finished', 0)
-        map_finished_str = str(map_finished)
-        if map_finished_change != 0:
-            sign = '+' if map_finished_change > 0 else ''
-            map_finished_str += f"({sign}{map_finished_change})"
-        
-        content += "\n" + dedent(f"""
-            ║ 总分V1:　　{points_str}
-            ║ 总分v2:　　{total_points_v2_str}
-            ║ Rating:　　{rating_str}
-            ║ Rating.E:　{maps_easy_rating_str}
-            ║ Rating.H:　{maps_hard_rating_str}
-        """).strip()
-        
-        t5 = rank_data.get('t5_finishes', 0)
-        t6 = rank_data.get('t6_finishes', 0)
-        t7 = rank_data.get('t7_finishes', 0)
-        t8 = rank_data.get('t8_finishes', 0)
-        
-        content += "\n" + dedent(f"""
-            ║ OVR WRs: {overall_wrs_str}  PRO WRS: {pro_wrs_str}
-            ║ T5: {t5} | T6: {t6} | T7: {t7} | T8: {t8}
-            ║ 完成地图数: {map_finished_str}
-            ║ 最后更新:　{rank_data.get('last_updated', 'N/A').replace('T', ' ')[:19]}
-            ╚═════════════
-        """).strip()
-    else:
-        content = dedent(f"""
-            ╔════════════
-            ║ 玩家:　　　{player_name}
-            ║ 模式:　　　{rank_data.get('mode', 'N/A')}
-        """).strip()
-        
-        # Add rank if available (just below mode)
-        if rank_data.get('rank'):
-            content += f"\n║ 全球排名:　No.{rank_data.get('rank')}"
-        
-        # Add regional rank if available (just below mode)
-        if rank_data.get('region_code') and rank_data.get('regional_rank') is not None:
-            region_code = rank_data.get('region_code', '')
-            regional_rank = rank_data.get('regional_rank')
-            content += f"\n║ 地区排名：{region_code}#{regional_rank}"
-        
-        content += "\n" + dedent(f"""
-            ║ 总分V1:　　{rank_data.get('points', 0):,}
-            ║ 总分v2:　　{rank_data.get('total_points_v2', 0):,}
-            ║ Rating:　　{rank_data.get('rating', 0):.2f}
-            ║ Rating.E:　{rank_data.get('maps_easy_rating', 0):.2f}
-            ║ Rating.H:　{rank_data.get('maps_hard_rating', 0):.2f}
-        """).strip()
-        
-        t5 = rank_data.get('t5_finishes', 0)
-        t6 = rank_data.get('t6_finishes', 0)
-        t7 = rank_data.get('t7_finishes', 0)
-        t8 = rank_data.get('t8_finishes', 0)
-        
-        content += "\n" + dedent(f"""
-            ║ OVR WRs: {rank_data.get('overall_wrs', 0)}  PRO WRS: {rank_data.get('pro_wrs', 0)}
-            ║ T5: {t5} | T6: {t6} | T7: {t7} | T8: {t8}
-            ║ 完成地图数: {rank_data.get('map_finished', 0)}
-            ║ SteamID64: {rank_data.get('steamid64', 'N/A')}
-            ║ 最后更新:　{rank_data.get('last_updated', 'N/A').replace('T', ' ')[:19]}
-            ╚═════════════
-        """).strip()
-    
-    # Add newline at start for group messages (bot will @ user automatically)
-    if getattr(event, 'group_id', None):
-        content = '\n' + content
-    
+    name = player_data.get("alias") or player_data.get("name") or player_data.get("display_name")
+    stats = result.data["rank"]
+    lines = [
+        f"玩家：{name or result.data['steamid']}",
+        f"SteamID64：{result.data['steamid']}",
+        f"模式：{result.data['scope']}",
+        f"全球排名：#{stats['rank']}" if stats.get("rank") else "全球排名：暂无排名",
+    ]
+    if stats.get("rank_regional"):
+        region = stats.get("region") or ""
+        lines.append(f"地区排名：{region.upper()} #{stats['rank_regional']}")
+    for key, label, spec in (
+        ("points", "积分", ","),
+        ("rating", "Rating", ".2f"),
+        ("rating_easy", "Rating.E", ".2f"),
+        ("rating_hard", "Rating.H", ".2f"),
+        ("wrs_nub", "NUB 世界记录", ","),
+        ("wrs_pro", "PRO 世界记录", ","),
+        ("unique_map_finishes", "完成地图数", ","),
+    ):
+        if stats.get(key) is not None:
+            lines.append(f"{label}：{stats[key]:{spec}}")
+    content = "╔════════════\n║ " + "\n║ ".join(lines) + "\n╚════════════"
+    if group_chat_id(event):
+        content = "\n" + content
     await rank.finish(content)
 
 
@@ -659,18 +508,17 @@ async def handle_review(bot: Bot, event: Event, args: Message = CommandArg()):
     result = await query(review, event, "review", CommandInput(arguments=(args.extract_plain_text().strip(),)))
     map_data = result.data["map"]
     map_name = map_data["name"]
-    ratings = result.data["ratings"]
-    if not ratings:
-        return await review.finish(f"地图 {map_name} 暂无评价数据。")
     overall_avg, overall_count = result.data["summary"]["overall"]
+    if not overall_count:
+        return await review.finish(f"地图 {map_name} 暂无评价数据。")
     visuals_avg, visuals_count = result.data["summary"]["visuals"]
     gameplay_avg, gameplay_count = result.data["summary"]["gameplay"]
     comment_count = result.data["comment_count"]
     author_names = [author if isinstance(author, str) else author.get('name', '未知作者') for author in map_data.get('authors', [])]
-    # Build summary content
+    tier = (map_data.get("tiers") or {}).get(result.data["scope"], MAP_TIERS.get(map_name, "未知"))
     content = dedent(f"""
         ╔ 地图:　{map_name}
-        ║ 难度:　T{MAP_TIERS.get(map_name, '未知')}
+        ║ 难度:　T{tier}
     """).strip()
     
     # Append author information if available
@@ -686,43 +534,19 @@ async def handle_review(bot: Bot, event: Event, args: Message = CommandArg()):
         ║ 评论数量:　{comment_count}
     """).strip()
     
-    comments_data = result.data["comments"]
-
-    if comments_data and isinstance(comments_data, dict):
-        comments_count = comments_data.get('count', 0)
-        comments_list = comments_data.get('data', [])
-        
-        if comments_count == 0 or not comments_list or len(comments_list) == 0:
-            content += "\n╠═════玩家评论═════"
-            content += "\n║ 暂无评论"
-        else:
-            content += "\n╠═════玩家评论═════"
-            
-            # Show up to 5 most recent comments
-            for idx, comment_item in enumerate(comments_list[:5], 1):
-                player_name = comment_item.get('player', {}).get('display_name', '未知玩家')
-                review_content = comment_item.get('content', {})
-                comment_value = review_content.get('comment')
-                comment_text = (
-                    comment_value.get('text', '') if isinstance(comment_value, dict) else comment_value or ''
-                )
-                
-                # Get overall rating from ratings array
-                overall_rating = review_content.get('overall')
-                
-                rating_str = f"{overall_rating}⭐" if overall_rating else "未评分"
-                
-                if comment_text:
-                    content += f"\n║ {idx}. {player_name} ({rating_str})"
-                    # Truncate long comments
-                    if len(comment_text) > 50:
-                        comment_text = comment_text[:47] + "..."
-                    content += f"\n║    {comment_text}"
-                else:
-                    content += f"\n║ {idx}. {player_name} ({rating_str})"
-            
-            if len(comments_list) > 5:
-                content += f"\n║ ... 还有 {len(comments_list) - 5} 条评论"
+    comments = result.data["comments"]
+    content += "\n╠═════玩家评论═════"
+    if not comments:
+        content += "\n║ 暂无评论"
+    for idx, row in enumerate(comments, 1):
+        player_name = row["player"]["display_name"]
+        rating = row["content"]["overall"]
+        comment_text = row["content"]["comment"]["text"]
+        if len(comment_text) > 50:
+            comment_text = comment_text[:47] + "..."
+        content += f"\n║ {idx}. {player_name} ({rating}⭐)\n║    {comment_text}"
+    if comment_count > len(comments):
+        content += f"\n║ ... 还有 {comment_count - len(comments)} 条评论"
     
     content += "\n╚═════════════"
     
@@ -735,23 +559,12 @@ async def handle_review(bot: Bot, event: Event, args: Message = CommandArg()):
 
 @rate.handle()
 async def handle_rate(bot: Bot, event: Event, args: Message = CommandArg()):
-    """Handle /rate command to rate a map
-    
-    Usage:
-        /rate map_name overall_star [comments]
-        /rate map_name overall_star gameplay_star visual_star [comments]
-        /rate map_name comments
-    """
-    cd = CommandData(event, args)
-    if cd.error:
-        return await rate.finish(cd.error)
-    
-    if not args:
+    """Accept /rate map [overall [gameplay visuals] [comment]]."""
+    arguments = args.extract_plain_text().strip().split(maxsplit=2)
+    if not arguments:
         return await rate.finish("🗺地图名都不给我怎么帮你评分 (￣^￣) ")
     
-    # Keep QQ's whitespace grammar; named Discord options reach the same feature.
-    request = command_input(cd)
-    request.arguments = tuple(args.extract_plain_text().strip().split())
+    request = CommandInput(arguments=tuple(arguments))
     result = await query(rate, event, "rate", request)
     map_name = result.data["map_name"]
     if not result.data.get("saved"):
@@ -769,17 +582,11 @@ async def handle_rate(bot: Bot, event: Event, args: Message = CommandArg()):
 @comment.handle()
 async def handle_comment(event: Event, args: Message = CommandArg()):
     """Attach or update a comment without changing the user's star rating."""
-    cd = CommandData(event, args)
-    if cd.error:
-        return await comment.finish(cd.error)
-
     args_list = args.extract_plain_text().strip().split(maxsplit=1)
     if len(args_list) < 2 or not args_list[1].strip():
         return await comment.finish("用法: /comment map_name 评论内容")
 
-    request = command_input(cd)
-    request.arguments = (args_list[0],)
-    request.comment = args_list[1].strip()
+    request = CommandInput(arguments=(args_list[0],), comment=args_list[1])
     result = await query(comment, event, "comment", request)
     map_name = result.data["map_name"]
     await comment.finish(f"✅ 已为地图 {map_name} 提交评论。")

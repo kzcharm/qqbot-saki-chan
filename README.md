@@ -18,13 +18,19 @@ Tests compare complete QQ message payloads with pre-refactor snapshots, freeze t
 2. Send `/bind code:KZTOP…` to Sakiko. The code is case-sensitive and expires at the time shown on the website. The response is private.
 3. Use `/help`, `/mode`, `/profile`, `/kz`, `/pb`, `/pr`, `/wr`, `/rank`, `/daily`, `/server`, `/rate`, or `/comment`.
 
-Both platforms verify codes with `QQ_BOT_SECRET`. Discord bindings and mode preferences are stored locally under platform-qualified account IDs. This does not modify the website's Discord social links. Modes and daily map assignments are independent across platforms. Automatic voice compliments are QQ-only.
+Each code works once across both platforms. Generate a separate code for each account. QQ accepts `/bind KZTOP…` in groups and private chats. Private chat keeps others from claiming the code first. A fresh code can transfer a binding within the same platform. The bot stores only a digest of a redeemed code and its expiry. Both platforms verify codes with `QQ_BOT_SECRET`.
+
+The bot accepts only 17-digit SteamID64 values for Steam lookups. Each platform has its own bindings, default modes and daily maps. Binding does not modify the website's Discord social links. Discord replies to `/rate` and `/comment` are private. Editing a rating or comment preserves the other fields in the website review. When there is no website review, the bot starts from the player's latest review.
+
+Bot administrators can use `/group_rank` in a QQ group or Discord server to see its top 20 linked members by overall rank. The bot needs access to the member list, including Server Members Intent on Discord. If it cannot read the list, the command returns an error.
 
 In QQ group chats, `/pr` can send one voice compliment per record. Voice compliments are off by default. A bot superuser can type `/compliment on` or `/compliment off` in a group to change its saved setting. Private chats receive the record card only.
 
 Runs worth at least 800 points qualify at any tier, including repeat clears. Below 800 points, only a player's verified first clear of a T6+ map and stage across all modes qualifies. The bot reserves “裸跳” praise for runs with a confirmed teleport count of zero.
 
 ## Adapter configuration
+
+Set `GOKZ_TOP_API_URL` to override the API base for all bot features. The default is `https://api.gokz.top/v1`. Set `GOKZ_TOP_WEBSITE_URL` separately for card pages and website links.
 
 Set `QQ_BOTS` and/or `DISCORD_BOTS` and optionally `BOT_PLATFORMS=qq,discord`. Omit `BOT_PLATFORMS` to enable configured accounts automatically. Discord uses native slash commands and does not require Message Content intent. Example (replace the placeholder securely):
 
@@ -102,7 +108,7 @@ nb run --reload
 ### 通用指定参数:
 
 - `-q` | `--qid` 指定你想查询的人的QQ号
-- `-s` | `--steamid` 指定你想查询的人的steamid
+- `-s` | `--steamid` 指定玩家的 17 位 SteamID64
 - `-m` | `--mode` 指定KZ模式 `k, s, v` | `kzt, skz, vnl`
 - `-u` | `--update` 重新生成图片。玩家卡片缓存 15 分钟；此参数跳过图片缓存，不会强制同步玩家数据
 
@@ -110,7 +116,7 @@ nb run --reload
 
 - > - `/kz -m s` 用 `-m s` 指定生成skz模式的截图
   > - `/kz -q 986668916 -m v` 生成qq号*986668916*用户的VNL模式截图
-  > - `/kz -s 1061976400 -u` 生成steamid为*1061976400*用户的截图, 并强制更新
+  > - `/kz -s 76561199022242128 -u` 使用 SteamID64 查询玩家并重新生成截图
 
 ### 通用
 
@@ -120,7 +126,8 @@ nb run --reload
 
 - `/test` 尝试发送带内嵌图片和键盘按钮的 Markdown 消息。
 
-- `/bind <binding-code>` 绑定 Steam 账号。在 [绑定码页面](https://gokz.top/settings/binding-code) 使用 Steam 登录并生成绑定码后发送，例如：`/bind KZTOP...`。绑定码区分大小写，有效期为 5 分钟。
+- `/bind <binding-code>` 绑定 Steam 账号。在[绑定码页面](https://gokz.top/settings/binding-code)登录 Steam 并生成绑定码，然后发送 `/bind KZTOP...`。可在群聊中绑定，建议私聊发送，以免被他人抢先使用。绑定码区分大小写，过期时间以网页显示为准。每个绑定码只能使用一次，绑定 QQ 和 Discord 需要分别生成。
+- `/info` 查看昵称、SteamID64、默认模式和 QID。可用 `-q` 或 @ 指定已绑定的用户。
 - `/mode <mode>` 切换默认模式 例: `/mode skz`
 - `/profile` 查看玩家 GOKZ.TOP 资料、Steam 链接，以及已验证的 Bilibili 链接。支持通用的 `-q`、`-s` 参数或 @ 指定其他已绑定用户。
 
@@ -142,7 +149,7 @@ nb run --reload
 - `/group_info` 在群聊中查看群组 ID 与默认服务器组；根用户可用 `/set_server <服务器组>` 为当前群设置默认值，或 `/set_server <群组 ID> <服务器组>` 远程设置。此后直接 `/server` 查询该服务器组。
 
 - `/mp`| `/mapprogress` |`/进度 <map_name>` 使用网站现有的 Run History 图表生成中文图片，显示玩家头像：仅显示有记录的 NUB/PRO；两类都有记录时上下拼接。复用每日最佳 PB、WR Gap 坐标、用时标签和重叠标签省略规则。日期按 UTC+8 显示，需要先部署网站的 `/cards/run-history/:identifier` 卡片页面；QQ 默认传入 `lang=zh-CN`。
-- `/daily` | `/每日地图` 获取今日的挑战旧图和开荒新图；当天重复查询会返回相同结果
+- `/daily` | `/每日地图` 为自己抽取挑战旧图和开荒新图。按 UTC 日期保存，当天重复查询会返回相同结果。
 - `/ccf [all|recent]` | `/查成分 [all|recent]` 返回服务器组游玩时长环形图卡片。默认 `all` 显示全部记录，`recent` 显示最近365天；`all_time`、`last_year`、`year`、`last_365_days` 为对应别名。可用 `-s <SteamID64>` 指定玩家。按记录用时统计，最多显示12项；超过12个服务器组时保留前11组，其余合并为 Other。网页预览为 `/cards/server-playtime/<SteamID64>?period=all` 或 `?period=recent`，无需登录。QQ 使用现有 Chromium 截取同一页面，需要先部署网站再部署机器人；`GOKZ_TOP_WEBSITE_URL` 可指定本地或预发布网站。旧的 `pb`、`top`、`100h` 和 `last_100_hours` 参数不再接受，因为 API 不提供这些范围的服务器统计。
 - `/find <name>` 通过昵称查找玩家(注意这个并不是实时更新)
 
@@ -167,7 +174,7 @@ nb run --reload
 
 机器人仅支持 GOKZ，默认模式为 OVR、KZT、SKZ 或 VNL。使用 `/mode <mode>` 切换模式。
 
-启动时会自动执行 Alembic SQLite 迁移，保留 Steam 绑定、GOKZ 默认模式和时间戳，并移除旧的游戏选择设置。升级前请停止机器人并备份 `data/qqbot.sqlite3`；数据库升级失败时启动会中止，事务会回滚。不要同时运行多个机器人实例升级同一个数据库。
+启动时自动执行 Alembic SQLite 迁移，将旧版 Steam ID 转为 SteamID64，保留 GOKZ 默认模式和时间戳。同一平台出现重复绑定或无法识别的 ID 时，迁移会回滚，启动会中止。请核对原始绑定后再重试。升级前请停止机器人并备份 `data/qqbot.sqlite3`。不要同时运行多个机器人实例升级同一个数据库。
 
 ### Discord profile, rank, and server layouts
 

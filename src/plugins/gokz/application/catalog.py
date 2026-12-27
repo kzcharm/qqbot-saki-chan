@@ -25,7 +25,7 @@ COMMANDS = (
     CommandSpec(
         "mode", "Show or change your default KZ mode", "查看或切换默认 KZ 模式", ("模式",), "mode"
     ),
-    CommandSpec("info", "Show your linked account and default mode", "查看绑定账号与默认模式"),
+    CommandSpec("info", "Show a linked account and its default mode", "查看绑定账号与默认模式"),
     CommandSpec(
         "profile", "Show a player profile and social links", "查看玩家资料与社交链接", ("资料",)
     ),
@@ -108,7 +108,7 @@ COMMANDS = (
     CommandSpec("feedback", "Show feedback and community support links", "查看反馈与交流群入口"),
     CommandSpec(
         "group_rank",
-        "Show rankings for locally linked players (root only)",
+        "Show the top 20 linked players in this server (root only)",
         "查看群内已绑定玩家排名",
         ("群排名",),
         None,

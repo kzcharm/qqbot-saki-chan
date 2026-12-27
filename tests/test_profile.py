@@ -27,7 +27,8 @@ class TestProfileMarkdown(unittest.TestCase):
 
     def test_complete_profile_includes_core_details_and_links(self):
         content = profile.profile_markdown(
-            self.player, [{"platform": "Bilibili", "url": "https://space.bilibili.com/42"}]
+            self.player, [{"platform": "Bilibili", "url": "https://space.bilibili.com/42",
+                           "verified": True, "show_on_site": True}]
         )
 
         self.assertIn("## Player Alias", content)
@@ -53,12 +54,21 @@ class TestProfileMarkdown(unittest.TestCase):
             self.player,
             [
                 {"platform": "YouTube", "url": "https://youtube.com/example"},
-                {"platform": "BILIBILI", "url": "https://space.bilibili.com/84"},
+                {"platform": "BILIBILI", "url": "https://space.bilibili.com/84",
+                 "verified": True, "show_on_site": True},
             ],
         )
 
         self.assertIn("[Bilibili](https://space.bilibili.com/84)", content)
         self.assertNotIn("youtube.com", content)
+
+    def test_hidden_and_unverified_profiles_never_appear(self):
+        link = {"platform": "Bilibili", "url": "https://space.bilibili.com/55"}
+        content = profile.profile_markdown(self.player, [
+            link, {**link, "verified": True, "show_on_site": False},
+            {**link, "verified": False, "show_on_site": True},
+        ], stats={"playtime": None})
+        self.assertNotIn("Bilibili", content)
 
     def test_extended_profile_information_and_achievements_are_rendered(self):
         player = self.player | {

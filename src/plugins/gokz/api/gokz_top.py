@@ -6,10 +6,8 @@ import asyncio
 from collections.abc import Mapping
 from typing import Any
 
+from ..config import GOKZ_TOP_API_URL as BASE_URL
 from .helper import fetch_json
-
-
-BASE_URL = "https://api.gokz.top/v1"
 
 
 class GOKZTopAPIError(RuntimeError):
@@ -147,6 +145,13 @@ async def fetch_run_history(
             "type": record_type,
         },
     )
-    if not isinstance(data, Mapping) or not isinstance(data.get("data"), list):
+    rows = data.get("data") if isinstance(data, Mapping) else None
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict)
+        or not isinstance(row.get("is_pb"), bool)
+        or not isinstance(row.get("time"), (int, float))
+        or not isinstance(row.get("created_on"), str)
+        for row in rows
+    ):
         raise GOKZTopAPIError("invalid run history response")
     return dict(data)

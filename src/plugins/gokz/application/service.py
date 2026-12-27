@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import os
+import hashlib
+import math
+import time
 from dataclasses import replace
+from itertools import batched
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 import nonebot_plugin_localstore as store
+from sqlalchemy import delete, update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, select
 
 from ..api.global_status import check_global_api
@@ -23,22 +29,23 @@ from ..api.gokz_top import (
     fetch_world_record,
 )
 from ..api.helper import fetch_json, put_json
+from ..config import GOKZ_TOP_API_URL as BASE
 from ..config import QQ_BOT_SECRET
 from ..core.binding_code import verify_binding_code
+from ..core.config import MAP_TIERS
 from ..core.daily_map import get_daily_maps, get_maps, utc_today
 from ..core.kreedz import format_kzmode
 from ..core.kz.player_card import player_card_screenshot_async, website_base_url
 from ..core.map_lookup import resolve_map_name
+from ..core.profile import public_social_links
 from ..core.server_status import resolve_server_group_slug
-from ..core.steam_user import convert_steamid
+from ..core.steam_user import validate_steamid64
 from ..db.db import engine
-from ..db.models import GroupServerSetting, PlatformPreference, User
+from ..db.models import BindingCodeRedemption, GroupServerSetting, PlatformPreference, User
 from .catalog import COMMANDS
 from .context import RequestContext
 from .links import FEEDBACK_GROUP_URL
 from .models import CommandInput, Result, UserError
-
-BASE = os.getenv("GOKZ_TOP_API_URL", "https://api.gokz.top/v1").rstrip("/")
 
 
 def text(ctx: RequestContext, en: str, zh: str) -> str:
@@ -69,7 +76,7 @@ async def binding(ctx: RequestContext, account: str | None = None) -> str | None
             return row.steamid if row else None
     with Session(engine) as session:
         row = session.get(User, account)
-        return convert_steamid(row.steamid, 64) if row else None
+        return row.steamid if row else None
 
 
 async def player(
@@ -77,9 +84,9 @@ async def player(
 ) -> str:
     if not own and request.steamid:
         try:
-            return convert_steamid(request.steamid, 64)
+            return validate_steamid64(request.steamid)
         except (ValueError, TypeError):
-            raise UserError("Invalid Steam ID.", "Steam ID 格式不正确。")
+            raise UserError("Invalid SteamID64.", "请输入正确的 17 位 SteamID64。")
     steamid = await binding(ctx, None if own else request.user)
     if steamid is None:
         raise UserError(
@@ -109,15 +116,15 @@ async def read(path: str, **params: Any) -> Any:
 
 async def map_result(
     ctx: RequestContext, name: str, request: CommandInput
-) -> str | Result:
+) -> tuple[str, int | None] | Result:
     if not request.arguments:
         raise UserError("Please provide a map name.", "请输入地图名。")
     try:
-        await get_maps(request.mode or "KZT")
+        maps = await get_maps(request.mode or "KZT")
     except Exception:
-        # Continue with the persisted/bundled catalog if refresh fails.
-        pass
-    map_name, choices = resolve_map_name(request.arguments[0])
+        maps = None
+    tiers = MAP_TIERS if maps is None else {m["name"]: m["tier"] for m in maps}
+    map_name, choices = resolve_map_name(request.arguments[0], tiers)
     if choices:
         return Result(
             text(ctx, "Choose a map", "请选择地图"),
@@ -132,7 +139,7 @@ async def map_result(
         )
     if not map_name:
         raise UserError("Map not found.", "未找到该地图。")
-    return map_name
+    return map_name, tiers.get(map_name)
 
 
 def add_fields(
@@ -175,7 +182,6 @@ def record_result(
         title,
         data={"records": dict(records), "map_name": title, "scope": scope},
         category="records",
-        entries=[{"kind": kind, **record} for kind, record in records if record],
     )
     if records and any(record for _, record in records):
         result.image = f"{BASE}/maps/images/{quote(title, safe='')}.webp"
@@ -194,8 +200,21 @@ def record_result(
         value = f"{int(mins)}:{secs:06.3f} · {record.get('teleports', 0)} TP"
         value += f"\n{player_data.get('display_name') or record.get('player_name') or record.get('steam_id') or ''}"
         value += f"\n{record.get('mode', scope)} · T{record.get('map_tier', '?')}"
+        scores = []
+        for category, row in (record.get("rankings") or {"": record}).items():
+            prefix = f"{category} " if category else ""
+            if row.get("points") is not None:
+                scores.append((prefix + text(ctx, "Points", "积分"), str(row["points"])))
+            if row.get("rank") is not None:
+                position = f"#{row['rank']}"
+                if row.get("total_count") is not None:
+                    position += f" / {row['total_count']}"
+                scores.append((prefix + text(ctx, "Rank", "排名"), position))
         if record.get("rating") is not None:
-            value += f"\n{text(ctx, 'Rating', '评分')}: {record['rating']}"
+            scores.append((text(ctx, "Rating", "评分"), str(record["rating"])))
+        result.entries.append({**record, "kind": kind, "scores": scores})
+        for label, score in scores:
+            value += f"\n{label}: {score}"
         if record.get("server_name"):
             value += f"\n{record['server_name']}"
         if record.get("created_on"):
@@ -250,8 +269,8 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
                 text(ctx, "Connect your Steam account", "绑定 Steam 账号"),
                 text(
                     ctx,
-                    "Sign in with Steam on GOKZ.TOP, generate a binding code, then run /bind code:KZTOP… . Codes are case-sensitive and expire quickly.",
-                    "在网站登录 Steam 并生成绑定码，然后发送 /bind KZTOP…",
+                    "Sign in with Steam on GOKZ.TOP, generate a code and run `/bind code:KZTOP…`. Each code is case-sensitive and works once across QQ and Discord. Check the expiry on the website.",
+                    "在网站登录 Steam 并生成绑定码，然后发送 /bind KZTOP…。每个绑定码只能使用一次，建议私聊发送。",
                 ),
                 links=[
                     (
@@ -267,46 +286,65 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
                 "绑定码功能未配置，请联系管理员",
             )
         try:
-            steamid = verify_binding_code(request.arguments[0], QQ_BOT_SECRET)[
-                "steamid64"
-            ]
+            code = request.arguments[0]
+            verified = verify_binding_code(code, QQ_BOT_SECRET)
+            steamid = validate_steamid64(verified["steamid64"])
         except ValueError:
             raise UserError(
                 "Invalid or expired binding code.", "绑定码无效或已过期，请重新生成"
             )
+        digest = hashlib.sha256(code.encode("ascii")).hexdigest()
+        reused = UserError(
+            "This binding code has already been used. Generate a new one.",
+            "该绑定码已使用，请重新生成。",
+        )
+        with Session(engine) as session:
+            if session.get(BindingCodeRedemption, digest):
+                raise reused
         data = await read(f"/players/{steamid}")
         if not isinstance(data, dict) or not data.get("name"):
             raise UserError(
                 "No GOKZ player was found for this account. Complete a GOKZ map first.",
                 "用户不存在. 你至少上传过一次GOKZ记录吗?\n(最近才入坑的玩家绑不上是正常的)",
             )
-        with Session(engine) as session:
-            if ctx.platform == "discord":
-                # Transfer only within Discord; QQ bindings are independent.
-                for old in session.exec(
-                    select(PlatformPreference).where(
-                        PlatformPreference.steamid == steamid
-                    )
-                ).all():
-                    if old.account_key != ctx.storage_key:
-                        old.steamid = None
-                        session.add(old)
-                row = session.get(
-                    PlatformPreference, ctx.storage_key
-                ) or PlatformPreference(account_key=ctx.storage_key)
-                row.steamid = steamid
-            else:
-                for old in session.exec(
-                    select(User).where(User.steamid == steamid)
-                ).all():
-                    if old.qid != ctx.account_id:
-                        session.delete(old)
-                row = session.get(User, ctx.account_id) or User(
-                    qid=ctx.account_id, name="", steamid=steamid
+        try:
+            with Session(engine) as session, session.begin():
+                # This write serializes competing claims, including other processes.
+                claim = session.connection().execute(
+                    insert(BindingCodeRedemption)
+                    .values(digest=digest, expires_at=verified["expires_at"])
+                    .on_conflict_do_nothing(index_elements=["digest"])
                 )
-                row.steamid, row.name = steamid, data.get("name") or steamid
-            session.add(row)
-            session.commit()
+                if not claim.rowcount:
+                    raise reused
+                now = int(time.time())
+                if verified["expires_at"] < now:
+                    raise UserError("Binding code expired.", "绑定码已过期，请重新生成。")
+                session.execute(delete(BindingCodeRedemption).where(
+                    col(BindingCodeRedemption.expires_at) < now
+                ))
+                if ctx.platform == "discord":
+                    session.execute(update(PlatformPreference).where(
+                        PlatformPreference.steamid == steamid,
+                        PlatformPreference.account_key != ctx.storage_key,
+                    ).values(steamid=None))
+                    row = session.get(PlatformPreference, ctx.storage_key) or PlatformPreference(
+                        account_key=ctx.storage_key
+                    )
+                    row.steamid = steamid
+                else:
+                    session.execute(delete(User).where(
+                        User.steamid == steamid, User.qid != ctx.account_id
+                    ))
+                    row = session.get(User, ctx.account_id) or User(qid=ctx.account_id)
+                    row.steamid, row.name = steamid, data["name"]
+                session.add(row)
+        except SQLAlchemyError as exc:
+            raise UserError(
+                "Could not save your binding. Please try again.",
+                "暂时无法保存绑定，请重试。",
+                tone="error",
+            ) from exc
         return Result(
             text(ctx, "Account connected", "绑定成功"),
             f"{data.get('name') or steamid}\n{steamid}",
@@ -365,27 +403,34 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
             data={"players": data.get("data", [])},
         )
     if name == "group_rank":
+        if not ctx.conversation_id or ctx.member_ids is None:
+            raise UserError("Run this command in a server.", "请在群聊中使用该命令。")
+        users = []
         with Session(engine) as session:
-            users = (
-                session.exec(select(User)).all()[:20]
-                if ctx.platform == "qq"
-                else session.exec(
-                    select(PlatformPreference).where(
-                        col(PlatformPreference.steamid).is_not(None)
+            for ids in batched(ctx.member_ids, 500):
+                if ctx.platform == "qq":
+                    statement = select(User).where(col(User.qid).in_(ids))
+                else:
+                    statement = select(PlatformPreference).where(
+                        col(PlatformPreference.account_key).in_([f"discord:{i}" for i in ids]),
+                        col(PlatformPreference.steamid).is_not(None),
                     )
-                ).all()[:20]
+                users.extend(session.exec(statement).all())
+        rankings = []
+        for batch in batched(users, 8):
+            rows = await asyncio.gather(
+                *(read(f"/leaderboards/players/{u.steamid}", scope="OVR") for u in batch)
             )
-        rows = await asyncio.gather(
-            *(read(f"/leaderboards/players/{u.steamid}", scope="OVR") for u in users)
-        )
+            for user, row in zip(batch, rows):
+                profile = row.get("player") or {}
+                player_name = profile.get("display_name") or profile.get("name") or getattr(user, "name", None)
+                rankings.append((row.get("rank"), player_name or user.steamid))
+        rankings.sort(key=lambda item: (item[0] or math.inf, item[1]))
         return Result(
-            text(ctx, "Linked player rankings", "已绑定玩家排名"),
-            "\n".join(
-                f"{getattr(u, 'name', None) or u.steamid}: {r.get('rank', '—')}"
-                for u, r in sorted(
-                    zip(users, rows), key=lambda pair: pair[1].get("rank") or 10**9
-                )
-            ),
+            text(ctx, "Server rankings", "群内玩家排名"),
+            "\n".join(f"{label}: {rank or '—'}" for rank, label in rankings[:20])
+            or text(ctx, "No linked members.", "群内还没有已绑定的玩家。"),
+            private=True,
         )
     if name == "mode":
         await player(ctx, request, own=True)
@@ -403,6 +448,13 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
                 for m in ("OVR", "KZT", "SKZ", "VNL")
             ],
         )
+    if name == "daily" and (request.user or request.steamid):
+        raise UserError("Daily maps are for your own account only.", "每日地图只能为自己抽取。")
+    if name == "info":
+        if request.steamid:
+            raise UserError("Select a linked user or use /profile.", "请指定用户，或使用 /profile 查询玩家资料。")
+        ctx = replace(ctx, account_id=request.user or ctx.account_id)
+        request = CommandInput()
     try:
         scope = str(format_kzmode(request.mode or preference(ctx), "m")).upper()
     except ValueError:
@@ -414,20 +466,20 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
     steamid = (
         None
         if name in {"wr", "review"}
-        else await player(ctx, request, own=name in {"rate", "comment", "pk"})
+        else await player(ctx, request, own=name in {"rate", "comment", "pk", "daily"})
     )
     if name in {"info", "profile", "kz"}:
         if name == "info":
             with Session(engine) as session:
                 account = (
-                    session.get(User, request.user or ctx.account_id)
+                    session.get(User, ctx.account_id)
                     if ctx.platform == "qq"
                     else None
                 )
                 account_name = account.name if account else steamid
             return Result(
                 text(ctx, "Linked account", "绑定信息"),
-                fields=[("Steam ID", steamid), (text(ctx, "Mode", "模式"), scope)],
+                fields=[("SteamID64", steamid), (text(ctx, "Mode", "模式"), scope)],
                 data={"account_name": account_name, "steamid": steamid, "scope": scope},
             )
         data = await read(f"/players/{steamid}")
@@ -444,7 +496,7 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
                 ("Steam", f"https://steamcommunity.com/profiles/{steamid}"),
             ],
         )
-        result.fields = [("Steam ID", steamid), (text(ctx, "Mode", "模式"), scope)]
+        result.fields = [("SteamID64", steamid), (text(ctx, "Mode", "模式"), scope)]
         result.data = {"player": data, "steamid": steamid, "scope": scope}
         if name == "profile":
             optional = await asyncio.gather(
@@ -467,18 +519,17 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
             for collection in (links_data, jumpstats, achievements):
                 if not isinstance(collection.get("data"), list):
                     collection["data"] = []
+            links = public_social_links(links_data["data"])
             result.data.update(
-                links=links_data.get("data", []),
+                links=links,
                 stats=stats,
                 rank=rank,
                 jumpstats=jumpstats,
                 achievements=achievements,
             )
-            for link in links_data.get("data", []):
-                if link.get("verified") and link.get("url"):
-                    result.links.append(
-                        (str(link.get("platform", "Profile")), link["url"])
-                    )
+            result.links.extend(
+                (str(link.get("platform", "Profile")), link["url"]) for link in links
+            )
             result.category = "profile"
             result.entries = [
                 {"player": data, "stats": stats, "rank": rank, "scope": scope}
@@ -521,7 +572,7 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
         selected = await map_result(ctx, name, request)
         if isinstance(selected, Result):
             return selected
-        map_name = selected
+        map_name, map_tier = selected
         if name in {"pb", "wr"}:
             records = await asyncio.gather(
                 *(
@@ -541,6 +592,7 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
             result = record_result(
                 ctx, map_name, list(zip(("NUB", "PRO"), records)), scope
             )
+            result.data["map_tier"] = map_tier
             if target:
                 result.data["target_player"] = target
             result.links = [
@@ -576,9 +628,6 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
             )
             for kind, history in zip(("NUB", "PRO"), histories):
                 records = history.get("data", []) if isinstance(history, dict) else []
-                records = [
-                    r for r in records if (r.get("teleports", 0) > 0) == (kind == "NUB")
-                ]
                 bests = personal_bests(records)
                 progress[kind] = bests
                 result.fields.append(
@@ -634,20 +683,39 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
             tone="success" if not rows else "error",
         )
     if name in {"rank", "pk"}:
+        if name == "pk":
+            opponent = request.arguments[0] if request.arguments else request.steamid
+            if request.user:
+                opponent = await binding(ctx, request.user)
+            if not opponent:
+                raise UserError(
+                    "Select an opponent or provide their SteamID64.",
+                    "请指定对手或提供 SteamID64。",
+                )
+            opponent = await player(ctx, CommandInput(steamid=opponent))
         if request.update:
-            await put_json(f"{BASE}/leaderboards/players/{steamid}", timeout=30)
+            refresh = await put_json(f"{BASE}/leaderboards/players/{steamid}", timeout=30)
+            if not isinstance(refresh, dict) or refresh.get("detail") or not refresh.get("message"):
+                raise UserError(
+                    "Could not refresh the ranking. Please try again later.",
+                    "排名更新失败，请稍后重试。",
+                    tone="error",
+                )
         rank = await read(f"/leaderboards/players/{steamid}", scope=scope)
         result = Result(text(ctx, "Player rankings", "玩家排名"))
         keys = (
             ("rank", "Rank", "排名"),
             ("rank_regional", "Regional rank", "地区排名"),
             ("rating", "Rating", "评分"),
-            ("nub_rating", "NUB rating", "NUB 评分"),
-            ("pro_rating", "PRO rating", "PRO 评分"),
+            ("rating_easy", "Easy rating", "简单图评分"),
+            ("rating_hard", "Hard rating", "困难图评分"),
+            ("points", "Points", "积分"),
+            ("wrs_nub", "NUB world records", "NUB 世界记录"),
+            ("wrs_pro", "PRO world records", "PRO 世界记录"),
             ("unique_map_finishes", "Maps finished", "完成地图数"),
         )
-        add_fields(result, rank, keys, ctx)
         if name == "rank":
+            add_fields(result, rank, keys, ctx)
             try:
                 profile = await read(f"/players/{steamid}")
             except UserError:
@@ -665,26 +733,22 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
                 ("Steam", f"https://steamcommunity.com/profiles/{steamid}"),
             ]
 
-        if name == "pk":
-            opponent = request.arguments[0] if request.arguments else request.steamid
-            if request.user:
-                opponent = await binding(ctx, request.user)
-            if not opponent:
-                raise UserError(
-                    "Select an opponent or provide their Steam ID.",
-                    "请指定对手或提供 Steam ID。",
-                )
-            other = await read(
-                f"/leaderboards/players/{convert_steamid(opponent, 64)}", scope=scope
-            )
+        else:
+            other = await read(f"/leaderboards/players/{opponent}", scope=scope)
+
+            def value(row: dict, key: str) -> str:
+                return str(row[key]) if row.get(key) is not None else "—"
+
             result.fields = [
-                (text(ctx, en, zh), f"{rank.get(k, '—')} / {other.get(k, '—')}")
+                (text(ctx, en, zh), f"{value(rank, k)} / {value(other, k)}")
                 for k, en, zh in keys
             ]
         return result
     if name == "daily":
+        day = utc_today()
         assignments = await get_daily_maps(
-            ctx.account_id if ctx.platform == "qq" else ctx.storage_key, steamid, scope
+            ctx.account_id if ctx.platform == "qq" else ctx.storage_key,
+            steamid, scope, assignment_date=day,
         )
         if assignments is None:
             raise UserError(
@@ -692,8 +756,8 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
             )
         return Result(
             text(ctx, "Daily maps", "每日地图"),
-            str(utc_today()),
-            data={"assignments": assignments, "date": utc_today()},
+            str(day),
+            data={"assignments": assignments, "date": day},
             fields=[
                 (
                     text(ctx, en, zh),
@@ -755,7 +819,7 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
         result = Result(
             "Perfect World",
             str(data.get("name", "")),
-            data={"stats": data, "summary": summary},
+            data={"stats": data, "summary": summary, "steamid": steamid},
         )
         add_fields(
             result,
@@ -769,16 +833,14 @@ async def _execute(ctx: RequestContext, name: str, request: CommandInput) -> Res
             ),
             ctx,
         )
-        result.fields.extend(
-            [
-                (text(ctx, "Rank", "段位"), summary["rank"]),
-                (text(ctx, "Matches", "总场次"), str(summary["match_count"])),
-                (
-                    text(ctx, "Recent 5 rating", "最近5场Rating"),
-                    f"{summary['ratings_avg']:.2f}",
-                ),
-            ]
-        )
+        result.fields.append((text(ctx, "Rank", "段位"), summary["rank"]))
+        if summary["match_count"] is not None:
+            result.fields.append((text(ctx, "Matches", "总场次"), str(summary["match_count"])))
+        if summary["ratings"]:
+            result.fields.append((
+                text(ctx, "Recent 5 rating", "最近5场Rating"),
+                f"{summary['ratings_avg']:.2f}",
+            ))
         return result
     raise UserError("Unknown command.", "未知指令。")
 
@@ -810,8 +872,13 @@ async def servers(ctx: RequestContext, name: str, request: CommandInput) -> Resu
         if len(request.arguments) == 2:
             target, identifier = request.arguments
             key = target if ctx.platform == "qq" else f"discord:{target}"
-    data = await read("/servers", offset=0, limit=200)
-    rows = data.get("data", [])
+    rows = []
+    while True:
+        data = await read("/servers", offset=len(rows), limit=200)
+        page = data.get("data", [])
+        rows.extend(page)
+        if not page or len(rows) >= data.get("count", len(rows)):
+            break
     slug = resolve_server_group_slug(rows, identifier) if identifier else None
     if name == "set_server":
         if not slug:
@@ -911,47 +978,62 @@ async def reviews(
 ) -> Result:
     map_id = map_data["id"]
     map_name = map_data["name"]
-    rows = await read(
-        "/maps/reviews",
-        map_id=map_id,
-        limit=100,
-        **({"steamid64": steamid} if name in {"comment", "rate"} else {}),
-    )
     if name == "review":
-        ratings = [r.get("content") or {} for r in rows.get("data", [])]
-        summary = {}
-        for aspect in ("overall", "visuals", "gameplay"):
-            values = [r[aspect] for r in ratings if r.get(aspect) is not None]
-            summary[aspect] = (
-                (sum(values) / len(values), len(values)) if values else (0, 0)
+        # Map summaries cover every player's latest rating, including those
+        # outside the small page of recent comments shown by the bot.
+        totals = map_data.get("review_summary") or {}
+        summary = {
+            "overall": (totals.get("overall_avg", 0), totals.get("reviews_count", 0)),
+            "visuals": (totals.get("visuals_avg") or 0, totals.get("visuals_count", 0)),
+            "gameplay": (totals.get("gameplay_avg") or 0, totals.get("gameplay_count", 0)),
+        }
+        comment_count = totals.get("comments_count", 0)
+        comments = []
+        if comment_count:
+            page = await read(
+                "/maps/reviews", map_id=map_id, limit=5, with_comments_only="true"
             )
-        comments = await read(
-            "/maps/reviews",
-            map_id=map_id,
-            offset=0,
-            limit=100,
-            with_comments_only="true",
-        )
+            comments = page["data"][:5]
         result = Result(
             map_name,
             data={
                 "map": map_data,
-                "ratings": ratings,
+                "scope": request.mode,
                 "summary": summary,
                 "comments": comments,
-                "comment_count": sum(bool(r.get("comment")) for r in ratings),
+                "comment_count": comment_count,
             },
         )
-        for r in comments.get("data", [])[:5]:
-            content = r.get("content") or {}
-            comment = content.get("comment") or {}
+        if not summary["overall"][1]:
+            result.description = text(ctx, "No reviews yet.", "暂无评价。")
+            return result
+        result.description = "\n".join(
+            f"{aspect.capitalize()} · {average:.1f} ★ ({count})"
+            for aspect, (average, count) in summary.items()
+            if count
+        )
+        result.description += f"\nComments · {comment_count}"
+        for row in comments:
+            content = row["content"]
             result.fields.append(
                 (
-                    str((r.get("player") or {}).get("display_name", "—")),
-                    f"{content.get('overall', '—')} ★\n{comment.get('text', '') if isinstance(comment, dict) else comment}",
+                    row["player"]["display_name"],
+                    f"{content['overall']} ★\n{content['comment']['text']}",
                 )
             )
         return result
+
+    # PUT replaces the website row. A newer in-game review must not overwrite
+    # fields that the player left unchanged on their website review.
+    for source in ("website", "latest"):
+        rows = await read(
+            "/maps/reviews", map_id=map_id, steamid64=steamid, source=source, limit=1
+        )
+        if rows["data"]:
+            break
+    existing = rows["data"][0]["content"] if rows["data"] else {}
+    content = dict(existing)
+    comment = request.comment
     if name == "rate":
         stars = request.overall
         trailing = list(request.arguments[1:])
@@ -968,43 +1050,38 @@ async def reviews(
                 map_name,
                 data={
                     "map_name": map_name,
-                    "current_rating": next(iter(rows.get("data", [])), {})
-                    .get("content", {})
-                    .get("overall"),
+                    "current_rating": existing.get("overall"),
                 },
                 choices=[
                     (f"{n} ★", "rate", replace(request, overall=n)) for n in range(1, 6)
                 ],
             )
-        content = {
-            "overall": stars,
-            "gameplay": request.gameplay,
-            "visuals": request.visuals,
-        }
-        if len(trailing) >= 2 and all(t.isdigit() for t in trailing[:2]):
-            content.update(gameplay=int(trailing.pop(0)), visuals=int(trailing.pop(0)))
-        comment = request.comment or " ".join(trailing)
-        if comment:
-            content["comment"] = {"text": comment}
+        content["overall"] = stars
+        if request.gameplay is not None:
+            content["gameplay"] = request.gameplay
+        if request.visuals is not None:
+            content["visuals"] = request.visuals
+        if trailing and comment is None:
+            comment = " ".join(trailing)
+            parts = comment.split(maxsplit=2)
+            if len(parts) >= 2 and all(t.lstrip("+-").isdecimal() for t in parts[:2]):
+                if any(len(t) != 1 for t in parts[:2]):
+                    raise UserError("Ratings must be between 1 and 5.", "评分必须为 1–5。")
+                content.update(gameplay=int(parts[0]), visuals=int(parts[1]))
+                comment = parts[2] if len(parts) == 3 else None
     else:
-        existing = next(iter(rows.get("data", [])), {}).get("content") or {}
         if not existing.get("overall"):
             raise UserError(
                 "Rate this map with /rate before adding a comment.",
                 "请先使用 /rate 评分，再添加评论。",
             )
-        content = dict(existing)
         comment = request.comment or " ".join(request.arguments[1:])
-        if not comment:
+        if not comment.strip():
             raise UserError("Please provide a comment.", "请输入评论。")
-        content["comment"] = {
-            **(
-                existing.get("comment")
-                if isinstance(existing.get("comment"), dict)
-                else {}
-            ),
-            "text": comment,
-        }
+    if comment and comment.strip():
+        content["comment"] = {"text": comment.strip()}
+    elif existing.get("comment"):
+        content["comment"] = {"text": existing["comment"]["text"]}
     if any(
         not isinstance(v, int) or not 1 <= v <= 5
         for k, v in content.items()
@@ -1015,9 +1092,7 @@ async def reviews(
         raise UserError(
             "Comments must be at most 1,000 characters.", "评论最多 1000 个字符。"
         )
-    payload = {"map_id": map_id, "content": content}
-    # Both official adapters verify website-issued binding codes locally.
-    payload["steamid64"] = steamid
+    payload = {"map_id": map_id, "content": content, "steamid64": steamid}
     url = f"{BASE}/maps/reviews"
     headers = {"X-QQ-Bot-Key": QQ_BOT_SECRET}
     result = await put_json(url, json_data=payload, headers=headers, timeout=30)
@@ -1048,11 +1123,10 @@ def personal_bests(records: list[dict[str, Any]]) -> list[tuple[dict[str, Any], 
     """Newest PB first, retaining completions between improvements."""
     bests = []
     completions = 0
-    best = None
-    for record in sorted(records, key=lambda r: r["created_on"]):
-        if best is None or record["time"] < best:
+    # The API orders runs and applies category eligibility and millisecond ties.
+    for record in records:
+        if record["is_pb"]:
             bests.append((record, completions))
-            best = record["time"]
             completions = 0
         else:
             completions += 1
@@ -1061,30 +1135,41 @@ def personal_bests(records: list[dict[str, Any]]) -> list[tuple[dict[str, Any], 
 
 async def perfect_world(steamid: str, season: str) -> dict[str, Any]:
     season = season.upper() if season.upper().startswith("S") else "S20"
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.post(
-            "https://api.wmpvp.com/api/v2/csgo/pvpDetailDataStats",
-            json={"steamId64": steamid, "csgoSeasonId": season},
-            headers={
-                "User-Agent": "okhttp/4.11.0",
-                "t": str(int(__import__("time").time())),
-            },
-        )
-        response.raise_for_status()
-        body = response.json()
+    unavailable = UserError(
+        "Perfect World statistics are unavailable. Please try again later.",
+        "暂时无法获取完美平台数据，请稍后重试。",
+        tone="error",
+    )
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(
+                "https://api.wmpvp.com/api/v2/csgo/pvpDetailDataStats",
+                json={"steamId64": steamid, "csgoSeasonId": season},
+                headers={"User-Agent": "okhttp/4.11.0", "t": str(int(time.time()))},
+            )
+            response.raise_for_status()
+            body = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise unavailable from exc
+    if not isinstance(body, dict) or body.get("statusCode", 0) != 0:
+        raise unavailable
     data = body.get("data")
-    if body.get("statusCode", 0) != 0 or not isinstance(data, dict):
-        raise UserError(
-            "Perfect World statistics are unavailable.",
-            "获取数据失败，请检查SteamID是否正确",
-        )
+    if not isinstance(data, dict) or data.get("pvpScore") is None:
+        raise unavailable
+    history = data.get("historyPwRatings")
+    if history is not None and not isinstance(history, list):
+        raise unavailable
+    values = [data.get(key) for key in ("pvpScore", "winRate", "headShotRatio", "pwRating", "avgWe", "kd", "rws", "adr")]
+    for value in [*(v for v in values if v is not None), *(history or [])[:5]]:
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise unavailable
     return data
 
 
 def perfect_world_summary(data: dict[str, Any]) -> dict[str, Any]:
-    history = data.get("historyPwRatings", [])
-    ratings = history[:5]
-    score = data.get("pvpScore", 0)
+    history = data.get("historyPwRatings")
+    ratings = (history or [])[:5]
+    score = data["pvpScore"]
     bands = (
         (1000, "D"),
         (1200, "D+"),
@@ -1098,7 +1183,7 @@ def perfect_world_summary(data: dict[str, Any]) -> dict[str, Any]:
     return {
         "score": score,
         "ratings": ratings,
-        "match_count": len(history),
+        "match_count": len(history) if history is not None else None,
         "rank": next((label for maximum, label in bands if score <= maximum), "S"),
-        "ratings_avg": sum(ratings) / len(ratings) if ratings else 0,
+        "ratings_avg": sum(ratings) / len(ratings) if ratings else None,
     }

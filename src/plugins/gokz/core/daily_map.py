@@ -14,12 +14,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from src.plugins.gokz.api.helper import fetch_json
+from src.plugins.gokz.config import GOKZ_TOP_API_URL as GOKZ_TOP_V1
 from src.plugins.gokz.db.db import engine
 from src.plugins.gokz.db.models import DailyMapAssignment, DailyMapCache
-from src.plugins.gokz.core.config import update_map_catalog
 
 
-GOKZ_TOP_V1 = "https://api.gokz.top/v1"
 MAP_CACHE_TTL = timedelta(hours=1)
 FINISHER_CACHE_TTL = timedelta(days=1)
 IMPROVEMENT_MIN_AGE = timedelta(days=30)
@@ -73,7 +72,6 @@ async def get_maps(scope: str) -> list[dict[str, Any]] | None:
     cache_key = f"maps:{scope}"
     cached = _load_cache(cache_key, MAP_CACHE_TTL)
     if isinstance(cached, list):
-        update_map_catalog(cached, replace=scope.upper() == "KZT")
         return cached
 
     data = await fetch_json(f"{GOKZ_TOP_V1}/maps", params={"scope": scope, "limit": 10000})
@@ -90,7 +88,6 @@ async def get_maps(scope: str) -> list[dict[str, Any]] | None:
         if isinstance(map_id, int) and isinstance(map_name, str):
             maps.append({"id": map_id, "name": map_name, "tier": tier})
     _store_cache(cache_key, maps)
-    update_map_catalog(maps, replace=scope.upper() == "KZT")
     return maps
 
 
@@ -247,11 +244,15 @@ def save_assignments(qid: str, assignment_date: date, scope: str, selections: di
             session.rollback()
 
 
-async def get_daily_maps(qid: str, steamid: str, scope: str) -> dict[str, DailyMapAssignment] | None:
-    assignment_date = utc_today()
+async def get_daily_maps(
+    qid: str, steamid: str, scope: str, *, assignment_date: date | None = None
+) -> dict[str, DailyMapAssignment] | None:
+    assignment_date = assignment_date or utc_today()
     existing = stored_assignments(qid, assignment_date)
     if {"improvement", "new"}.issubset(existing):
         return existing
+    if existing:
+        scope = next(iter(existing.values())).mode
 
     maps, finishers, pbs = await asyncio.gather(
         get_maps(scope),

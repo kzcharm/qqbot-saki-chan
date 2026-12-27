@@ -27,6 +27,7 @@ def load_compliment_module():
     helper.fetch_json = None
     sys.modules[helper.__name__] = helper
     config = types.ModuleType("src.plugins.gokz.config")
+    config.GOKZ_TOP_API_URL = "https://api.example.test/v1"
     config.DEEPSEEK_API_BASE = "https://api.deepseek.com"
     config.DEEPSEEK_API_KEY = ""
     config.DEEPSEEK_MODEL = "deepseek-v4-flash"

@@ -167,7 +167,7 @@ def style_records(embed: Embed, result: Result) -> None:
             ("Player", display),
             ("Mode", str(record.get("mode") or "—").upper()),
             ("Teleports", str(record.get("teleports", 0))),
-            ("Rating", str(record.get("rating", record.get("points", "—")))),
+            *record.get("scores", []),
             ("Server", str(record.get("server_name") or "Unknown")),
             (
                 "Date",
@@ -304,10 +304,7 @@ def style_player(embed: Embed, result: Result) -> None:
         ("900+ records", metric(rank.get("records_900_plus"))),
     ]
     if result.category == "profile":
-        seconds = (
-            ((data.get("stats") or {}).get("most_played_server") or {}).get("all_time")
-            or {}
-        ).get("total_seconds")
+        seconds = ((data.get("stats") or {}).get("playtime") or {}).get("total_seconds")
         if isinstance(seconds, (float, int)):
             values.append(("Playtime", f"{seconds / 3600:,.1f} hours"))
         values.append(

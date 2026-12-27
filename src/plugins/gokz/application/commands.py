@@ -4,7 +4,7 @@ import re
 from typing import Any
 from nepattern import ANY
 from .catalog import CommandSpec
-from .models import CommandInput
+from .models import CommandInput, UserError
 from arclet.alconna import Arparma
 
 from arclet.alconna import Alconna, Args, Option, MultiVar, CommandMeta
@@ -39,8 +39,10 @@ def request_from_result(result: Arparma, name: str | None = None) -> CommandInpu
     if name not in {"bind", "comment", "rate", "find", "server", "set_server"}:
         positional = []
         for value in args:
-            if re.fullmatch(r"7656119\d{10}|STEAM_[01]:[01]:\d+", value):
+            if re.fullmatch(r"[0-9]{17}", value):
                 steamid = value
+            elif value.startswith(("STEAM_", "[U:")):
+                raise UserError("Please use a 17-digit SteamID64.", "请使用 17 位 SteamID64。")
             else:
                 positional.append(value)
         args = tuple(positional)
@@ -72,8 +74,6 @@ def request_from_result(result: Arparma, name: str | None = None) -> CommandInpu
                 mode = candidate
         args = tuple(positional)
     if any(value.startswith("-") for value in args):
-        from .models import UserError
-
         raise UserError(
             "Unsupported option. Use /help.", "不支持的参数，请使用 /help。"
         )
