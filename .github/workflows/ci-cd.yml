@@ -49,7 +49,7 @@ jobs:
     runs-on: [self-hosted, Linux, X64]
     concurrency:
       group: qqbot-saki-chan-production
-      cancel-in-progress: true
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: read
@@ -69,6 +69,8 @@ jobs:
           FISH_AUDIO_API_KEY: ${{ secrets.FISH_AUDIO_API_KEY }}
           FISH_AUDIO_REFERENCE_ID: ${{ secrets.FISH_AUDIO_REFERENCE_ID }}
         run: |
+          umask 077
+          rm -f -- .env.deploy
           test -n "$QQBOT_PROD_ENV"
           test -n "$QQ_BOT_SECRET"
           test -n "$DISCORD_BOTS"
@@ -88,16 +90,42 @@ jobs:
             printf 'QQBOT_DATA_DIR=/opt/qqbot-saki-chan/data\n'
           } >> .env.deploy
           mkdir -p /opt/qqbot-saki-chan/data
+      - name: Pull the release image
+        run: docker compose -p qqbot-saki-chan -f compose.prod.yml --env-file .env.deploy pull
       - name: Back up SQLite and previous image
         run: |
-          mkdir -p /opt/qqbot-saki-chan/backups
-          backup_dir="/opt/qqbot-saki-chan/backups/${GITHUB_SHA}"
-          mkdir -p "$backup_dir"
-          docker inspect qqbot-saki-chan-qqbot-1 --format '{{.Config.Image}}' > "$backup_dir/previous-image.txt"
-          docker exec qqbot-saki-chan-qqbot-1 python -c "import sqlite3; src=sqlite3.connect('/app/data/qqbot.sqlite3'); dst=sqlite3.connect('/tmp/pre-upgrade.sqlite3'); src.backup(dst); dst.close(); src.close()"
-          docker cp qqbot-saki-chan-qqbot-1:/tmp/pre-upgrade.sqlite3 "$backup_dir/qqbot.sqlite3"
+          umask 077
+          root=/opt/qqbot-saki-chan
+          mkdir -p "$root/backups/$GITHUB_SHA"
+          backup_dir="$root/backups/$GITHUB_SHA/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$backup_dir"
+          previous=$(docker compose -p qqbot-saki-chan -f compose.prod.yml --env-file .env.deploy ps --all -q qqbot)
+          if [ -n "$previous" ]; then
+            docker inspect "$previous" --format '{{.Config.Image}}' > "$backup_dir/previous-image.txt"
+          fi
+          database="$root/data/qqbot.sqlite3"
+          if [ ! -e "$database" ]; then
+            if [ -n "$previous" ]; then
+              echo "The existing bot database is missing. Restore it before deploying." >&2
+              exit 1
+            fi
+            # Docker otherwise creates a directory for the missing bind-mounted file.
+            touch "$database"
+          else
+            test -f "$database"
+            docker run --rm --network none -i \
+              --mount "type=bind,src=$database,dst=/source.sqlite3,readonly" \
+              --mount "type=bind,src=$backup_dir,dst=/backup" \
+              "$IMAGE_REPO:sha-$GITHUB_SHA" python - <<'PY'
+          import sqlite3
+          source = sqlite3.connect("file:/source.sqlite3?mode=ro", uri=True)
+          source.backup(sqlite3.connect("/backup/qqbot.sqlite3"))
+          PY
+          fi
       - name: Deploy only this Compose project
         run: |
-          docker compose -p qqbot-saki-chan -f compose.prod.yml --env-file .env.deploy pull
           docker compose -p qqbot-saki-chan -f compose.prod.yml --env-file .env.deploy up -d --no-deps --wait --wait-timeout 180 qqbot
           docker compose -p qqbot-saki-chan -f compose.prod.yml --env-file .env.deploy ps --status running qqbot
+      - name: Remove deployment environment
+        if: always()
+        run: rm -f -- .env.deploy

@@ -446,7 +446,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                     "discriminator": "0",
                     "avatar": None,
                 },
-                "token": "fake",
+                "token": "private-interaction-token",
                 "version": 1,
                 "locale": "en-US",
                 "app_permissions": "0",
@@ -457,6 +457,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         bot = Bot(adapter, "1450135161294422291", BotInfo(token="fake"))
+        records = []
+        self.addCleanup(nonebot.logger.remove, nonebot.logger.add(records.append))
         with (
             patch.object(
                 Bot, "create_interaction_response", AsyncMock(), create=True
@@ -472,6 +474,8 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             ) as edit,
         ):
             await handle_event(bot, event)
+            self.assertIn("ApplicationCommandInteractionEvent", "".join(records))
+            self.assertNotIn(event.token, "".join(records))
             ack.assert_awaited_once()
             send.assert_not_awaited()
             edit.assert_awaited_once()
@@ -512,6 +516,16 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 any(segment.type == "file_image" for segment in Message(message)),
                 "QQ /help must retain its original help image, not generic Markdown",
             )
+            code = "KZTOP" + "B" * 22
+            records = []
+            self.addCleanup(nonebot.logger.remove, nonebot.logger.add(records.append))
+            bind = C2CMessageCreateEvent.model_validate(
+                {**event.model_dump(exclude={"message"}), "content": f"/bind {code}"}
+            )
+            await handle_event(bot, bind)
+            self.assertIn("/bind [redacted]", "".join(records))
+            self.assertNotIn(code, "".join(records))
+            self.assertIn(code, bind.content)
 
     async def test_qq_group_command_requires_a_complete_name(self):
         from nonebot.adapters.qq import Bot
@@ -1089,7 +1103,9 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(unified, "HEALTH_PATH", Path(directory) / "health.json"),
+            patch.dict(nonebot.get_driver().bots, {bot.self_id: bot}),
             patch.object(unified, "connected_platforms", {}),
+            patch.object(unified, "pending_publications", {}),
             patch.object(unified, "sync_command_panels", AsyncMock(side_effect=RuntimeError("panel failed"))) as sync,
         ):
             with self.assertRaisesRegex(RuntimeError, "panel failed"):
@@ -1100,6 +1116,39 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             await unified.connected(bot)
             self.assertEqual(unified.connected_platforms, {bot.self_id: "qq"})
             self.assertEqual(unified.HEALTH_PATH.read_text(), '["qq"]')
+
+    async def test_old_qq_panel_sync_cannot_restore_health_after_disconnect(self):
+        import asyncio
+        from unittest.mock import MagicMock
+        from nonebot.adapters.qq import Bot as QQBot
+        from src.plugins.gokz.plugins import unified
+
+        bot = MagicMock(spec=QQBot)
+        bot.self_id = "reconnecting"
+        bots = nonebot.get_driver().bots
+        loop = asyncio.get_running_loop()
+        old, current = loop.create_future(), loop.create_future()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(unified, "HEALTH_PATH", Path(directory) / "health.json"),
+            patch.dict(bots, {bot.self_id: bot}),
+            patch.object(unified, "connected_platforms", {"other": "qq"}),
+            patch.object(unified, "pending_publications", {}),
+            patch.object(unified, "sync_command_panels", MagicMock(side_effect=[old, current])),
+        ):
+            first = asyncio.create_task(unified.connected(bot))
+            await asyncio.sleep(0)
+            del bots[bot.self_id]
+            await unified.disconnected(bot)
+            bots[bot.self_id] = bot
+            second = asyncio.create_task(unified.connected(bot))
+            await asyncio.sleep(0)
+            old.set_result(None)
+            await first
+            self.assertEqual(unified.HEALTH_PATH.read_text(), '["qq"]')
+            current.set_result(None)
+            await second
+            self.assertEqual(unified.HEALTH_PATH.read_text(), '["qq", "qq"]')
 
     def test_renderer_limits_and_qq_commands(self):
         result = Result("x" * 400, "x" * 5000, fields=[("y" * 300, "z" * 2000)] * 40)

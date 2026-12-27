@@ -1,5 +1,7 @@
 """Transport entrypoints for the shared GOKZ application."""
 
+import json
+
 from arclet.alconna import Arparma
 from healthcheck import HEALTH_PATH
 from nonebot import get_driver, logger, on_notice
@@ -262,21 +264,35 @@ async def handle_component(bot: DiscordBot, event: MessageComponentInteractionEv
         )
 
 
-# Health state is recreated for every process and tracks actual adapter events.
+connected_platforms: dict[str, str] = {}
+pending_publications: dict[str, object] = {}
 
-HEALTH_PATH.unlink(missing_ok=True)
-connected_platforms = {}
+
+def write_health() -> None:
+    temporary = HEALTH_PATH.with_suffix(".tmp")
+    temporary.write_text(json.dumps(sorted(connected_platforms.values())))
+    temporary.replace(HEALTH_PATH)
 
 
 @get_driver().on_bot_connect
 async def connected(bot: Bot) -> None:
+    if get_driver().bots.get(bot.self_id) is not bot:
+        return
     if isinstance(bot, QQBot):
+        # QQ reuses its Bot object on reconnect. Only the current sync may mark it ready.
+        publication = pending_publications[bot.self_id] = object()
+        if connected_platforms.pop(bot.self_id, None):
+            write_health()
         await sync_command_panels(bot)
+        if (
+            pending_publications.get(bot.self_id) is not publication
+            or get_driver().bots.get(bot.self_id) is not bot
+        ):
+            return
+        del pending_publications[bot.self_id]
     platform = "discord" if isinstance(bot, DiscordBot) else "qq"
     connected_platforms[bot.self_id] = platform
-    HEALTH_PATH.write_text(
-        __import__("json").dumps(sorted(set(connected_platforms.values())))
-    )
+    write_health()
     logger.info(f"{platform} bot connected: {bot.self_id}")
     if isinstance(bot, DiscordBot):
         from ..presentation.discord_commands import remove_stale_guild_commands
@@ -289,7 +305,8 @@ async def connected(bot: Bot) -> None:
 
 @get_driver().on_bot_disconnect
 async def disconnected(bot: Bot) -> None:
+    if bot.self_id in get_driver().bots:
+        return
+    pending_publications.pop(bot.self_id, None)
     connected_platforms.pop(bot.self_id, None)
-    HEALTH_PATH.write_text(
-        __import__("json").dumps(sorted(set(connected_platforms.values())))
-    )
+    write_health()

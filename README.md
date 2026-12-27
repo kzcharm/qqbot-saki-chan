@@ -39,9 +39,11 @@ Use a guild ID instead of `"*"` in the inner list to register commands only in a
 
 The existing CI/CD workflow tests and publishes an immutable SHA image, takes a consistent SQLite backup, records the previous image, and waits for QQ and Discord connections on E. Configure the `DISCORD_BOTS` repository secret as a JSON array alongside the existing production secrets. The bot needs View Channel, Send Messages, Embed Links, and Attach Files where it is used.
 
-Backups live under `/opt/qqbot-saki-chan/backups/<sha>/`. To roll back, stop the bot, restore the matching backup to the existing SQLite file, select the recorded previous image, and start the same Compose service. Never remove the database volume. SQLite migrations preserve QQ bindings, preferences, daily picks, and compliment history while adding independent Discord state.
+Each deployment attempt has its own directory under `/opt/qqbot-saki-chan/backups/<sha>/<run-id>-<attempt>/`. The workflow copies any existing database even if the old container is stopped or missing. A fresh installation creates an empty database file. The previous image is recorded only when the old container exists.
 
-Run `python -m unittest discover -s tests -p 'test*.py' -v` for regression coverage. `python healthcheck.py` succeeds only when every configured platform is connected and QQ's command panels have been published and verified.
+The workflow removes `.env.deploy` after deployment, including on failure. To roll back, recreate it from the production secrets with owner-only permissions and select the image recorded in `previous-image.txt`. Stop the bot, restore the matching SQLite backup to the existing database file, start the same Compose service, and delete the temporary environment file. Never remove the database volume.
+
+Run `python -m unittest discover -s tests -p 'test*.py' -v` for regression coverage. `python healthcheck.py` succeeds only when every account on the enabled platforms is connected and each QQ account's command panels have been published and verified.
 
 ### Automatic QQ command-panel updates
 
