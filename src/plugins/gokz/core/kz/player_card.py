@@ -5,9 +5,13 @@ import base64
 import hashlib
 import os
 import re
+import secrets
+import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from selenium import webdriver
@@ -16,8 +20,11 @@ from selenium.webdriver.support.wait import WebDriverWait
 
 CARD_VERSION = "1"
 CACHE_SECONDS = 15 * 60
+MAX_PENDING_CARDS = 8
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="player-card")
-_inflight: dict[str, asyncio.Task[str]] = {}
+_inflight: dict[str, asyncio.Future[Any]] = {}
+_cache_lock = threading.Lock()
+_last_cleanup: tuple[Path, float] | None = None
 
 
 def website_base_url() -> str:
@@ -68,12 +75,61 @@ def capture_player_card(url: str, cache_file: Path, width: int = 480, test_id: s
         temporary = cache_file.with_suffix(".tmp")
         try:
             temporary.write_bytes(base64.b64decode(image["data"]))
-            temporary.replace(cache_file)
+            with _cache_lock:
+                temporary.replace(cache_file)
         finally:
             temporary.unlink(missing_ok=True)
         return str(cache_file)
     finally:
         driver.quit()
+
+
+async def _render_once[T](key: str, render: Callable[[], T]) -> T:
+    """Share a render across callers and bound the executor's pending work."""
+    if key in _inflight:
+        return await asyncio.shield(_inflight[key])
+    if len(_inflight) >= MAX_PENDING_CARDS:
+        raise RuntimeError("Card render queue is full")
+    future = asyncio.get_running_loop().run_in_executor(_executor, render)
+    _inflight[key] = future
+
+    def finished(completed: asyncio.Future[T]) -> None:
+        del _inflight[key]
+        # Retrieve errors even when all callers were cancelled.
+        if not completed.cancelled():
+            completed.exception()
+
+    future.add_done_callback(finished)
+    return await asyncio.shield(future)
+
+
+async def render_temporary_card(url: str, cache_dir: Path, **options: Any) -> bytes:
+    def capture() -> bytes:
+        path = cache_dir / f"{secrets.token_hex(16)}.png"
+        try:
+            capture_player_card(url, path, width=1200, **options)
+            return path.read_bytes()
+        finally:
+            path.unlink(missing_ok=True)
+
+    return await _render_once(url, capture)
+
+
+def _cleanup_player_cards(cache_dir: Path) -> None:
+    """Sweep expired player cards off the event loop, at most once per TTL."""
+    global _last_cleanup
+    with _cache_lock:
+        now = time.time()
+        cutoff = now - CACHE_SECONDS
+        if _last_cleanup and _last_cleanup[0] == cache_dir and _last_cleanup[1] > cutoff:
+            return
+        _last_cleanup = cache_dir, now
+        for path in cache_dir.glob("player-card-v*.png"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
 
 
 async def player_card_screenshot_async(
@@ -90,24 +146,16 @@ async def player_card_screenshot_async(
     cache_file = cache_dir / f"player-card-v{CARD_VERSION}-{origin_key}-{steamid64}-{scope}-{lang}.png"
     key = str(cache_file.resolve())
     # Join an existing refresh before considering a previously cached image.
-    if key in _inflight:
-        return await asyncio.shield(_inflight[key])
-    if not force_update and cache_file.is_file() and time.time() - cache_file.stat().st_mtime < CACHE_SECONDS:
-        return str(cache_file)
+    if key not in _inflight and not force_update:
+        try:
+            if time.time() - cache_file.stat().st_mtime < CACHE_SECONDS:
+                return str(cache_file)
+        except FileNotFoundError:
+            pass
 
-    async def render() -> str:
+    def render() -> str:
+        _cleanup_player_cards(cache_dir)
         url = f"{base}/cards/player/{steamid64}?{urlencode({'scope': scope, 'lang': lang})}"
-        return await asyncio.get_running_loop().run_in_executor(_executor, capture_player_card, url, cache_file)
+        return capture_player_card(url, cache_file)
 
-    task = asyncio.create_task(render())
-    _inflight[key] = task
-
-    def finished(completed: asyncio.Task[str]) -> None:
-        if _inflight.get(key) is completed:
-            del _inflight[key]
-        # Retrieve errors even when all callers were cancelled.
-        if not completed.cancelled():
-            completed.exception()
-
-    task.add_done_callback(finished)
-    return await asyncio.shield(task)
+    return await _render_once(key, render)

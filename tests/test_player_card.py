@@ -88,6 +88,47 @@ class PlayerCardTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(card, "capture_player_card", side_effect=self.render):
             self.assertTrue(Path(await card.player_card_screenshot_async(PLAYER, "OVR", self.cache)).exists())
 
+    async def test_cache_sweep_only_removes_expired_player_cards(self):
+        old = self.cache / "player-card-v0-expired.png"
+        fresh = self.cache / "player-card-v1-other.png"
+        unrelated = self.cache / "unrelated.png"
+        for path in (old, fresh, unrelated):
+            path.write_bytes(b"image")
+        for path in (old, unrelated):
+            os.utime(path, (0, 0))
+        with patch.object(card, "capture_player_card", side_effect=self.render):
+            await card.player_card_screenshot_async(PLAYER, "KZT", self.cache)
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(unrelated.exists())
+
+    async def test_temporary_cards_share_queue_limits_and_survive_cancellation(self):
+        started, release = threading.Event(), threading.Event()
+
+        def capture(url, path, **options):
+            started.set()
+            release.wait(5)
+            self.render(url, path)
+
+        url = "https://example.test/cards/activity/" + PLAYER
+        with patch.object(card, "MAX_PENDING_CARDS", 1), patch.object(
+            card, "capture_player_card", side_effect=capture
+        ) as render:
+            first = asyncio.create_task(card.render_temporary_card(url, self.cache))
+            self.assertTrue(await asyncio.to_thread(started.wait, 5))
+            first.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            with self.assertRaisesRegex(RuntimeError, "queue is full"):
+                await card.player_card_screenshot_async(PLAYER, "KZT", self.cache)
+            duplicate = asyncio.create_task(card.render_temporary_card(url, self.cache))
+            await asyncio.sleep(0)
+            release.set()
+            self.assertEqual(await duplicate, b"image")
+            self.assertEqual(render.call_count, 1)
+            self.assertEqual(list(self.cache.iterdir()), [])
+            self.assertFalse(card._inflight)
+
     async def test_invalid_input_does_not_start_browser(self):
         with patch.object(card, "capture_player_card") as capture:
             with self.assertRaises(ValueError):

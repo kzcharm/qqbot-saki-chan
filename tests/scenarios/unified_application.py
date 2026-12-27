@@ -850,6 +850,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(read.await_count, count)
 
     async def test_activity_resolves_player_and_captures_calendar(self):
+        from src.plugins.gokz.core.kz import player_card
         from src.plugins.gokz.presentation import activity_card as card
 
         with tempfile.TemporaryDirectory() as directory, patch.object(card.store, "get_cache_dir", return_value=Path(directory)):
@@ -858,7 +859,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(kwargs, {"width": 1200, "test_id": "activity-card", "light_theme": True})
                 path.write_bytes(b"calendar")
 
-            with patch.object(card, "capture_player_card", side_effect=capture) as render:
+            with patch.object(player_card, "capture_player_card", side_effect=capture) as render:
                 for platform, lang in (("qq", "zh-CN"), ("discord", "en")):
                     result = await service.execute(RequestContext(platform, "actor"), "activity", CommandInput(steamid="76561197960278073"))
                     self.assertEqual(result.data, {"steamid": "76561197960278073", "lang": lang})
@@ -875,6 +876,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 render.assert_not_called()
 
     async def test_ccf_captures_webpage_and_removes_temporary_files(self):
+        from src.plugins.gokz.core.kz import player_card
         from src.plugins.gokz.presentation import server_playtime_card as card
 
         def capture(url, path, **kwargs):
@@ -885,7 +887,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(card.store, "get_cache_dir", return_value=Path(directory)),
-            patch.object(card, "capture_player_card", side_effect=capture) as render,
+            patch.object(player_card, "capture_player_card", side_effect=capture) as render,
         ):
             for period in ("all", "recent"):
                 self.assertEqual(await card.render_server_playtime_card({
@@ -903,6 +905,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
             render.assert_not_called()
 
     async def test_progress_card_captures_shared_website_view_and_cleans_up(self):
+        from src.plugins.gokz.core.kz import player_card
         from src.plugins.gokz.presentation import progress_card
         from urllib.parse import urlsplit, parse_qs
 
@@ -916,7 +919,7 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             progress_card.store, "get_cache_dir", return_value=Path(directory)
         ), patch.object(progress_card, "website_base_url", return_value="https://example.test"), patch.object(
-            progress_card, "capture_player_card", side_effect=capture
+            player_card, "capture_player_card", side_effect=capture
         ) as screenshot:
             self.assertEqual(await progress_card.render_progress_card(data), b"website-card")
             self.assertEqual(list(Path(directory).iterdir()), [])
